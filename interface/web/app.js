@@ -9,6 +9,9 @@ const requestedWsPort = new URLSearchParams(location.search).get('ws') || '8765'
 const localWsPort = /^\d{1,5}$/.test(requestedWsPort) && Number(requestedWsPort) >= 1 && Number(requestedWsPort) <= 65535 ? requestedWsPort : '8765';
 // /mock is the same page wired to a separate simulated rig on the bridge.
 const IS_MOCK = location.pathname.replace(/\/+$/, '') === '/mock';
+// A copy of this page on a website (or opened straight from the folder) has no laptop service to talk to, so it runs
+// the simulated rig in rig.js inside the browser instead. Served by `python main.py`, it always uses the real service.
+const HOSTED = !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname) || new URLSearchParams(location.search).has('browser-rig');
 const CONFIG = {
   FAKE_DATA: false, // Mode is chosen by python main.py --demo/--live, never inferred.
   BROKER_URL: 'ws://127.0.0.1:' + localWsPort + (IS_MOCK ? '/mock' : ''),
@@ -195,7 +198,7 @@ function commandsReady() {
 }
 
 function connect() {
-  S.client = new WebSocket(CONFIG.BROKER_URL);
+  S.client = HOSTED && window.BrowserRig ? new BrowserRig() : new WebSocket(CONFIG.BROKER_URL);
   S.client.onopen = () => { $('conn').textContent = 'connected; checking controller'; schedule(); };
   S.client.onclose = () => {
     $('conn').textContent = 'disconnected; retrying';
@@ -982,8 +985,8 @@ function renderHeader() {
   $('demo-btn').setAttribute('aria-expanded', String(S.layer === 'demo'));
   document.querySelectorAll('[data-demo]').forEach(b => b.setAttribute('aria-pressed', String(!!S.demo[{ spike: 'spike', invalid: 'invalid', pause: 'paused' }[b.dataset.demo]])));
   // connection details
-  $('link-h').textContent = !S.service ? 'Connecting' : S.service.mode === 'mock' ? 'Mock rig, synthetic data' : demo ? 'Demo, synthetic data' : 'Live, UCL MQTT';
-  if (wsOpen && S.service) $('conn').textContent = '127.0.0.1:' + localWsPort;
+  $('link-h').textContent = !S.service ? 'Connecting' : S.service.hosted ? 'Demo, simulated in this browser' : S.service.mode === 'mock' ? 'Mock rig, synthetic data' : demo ? 'Demo, synthetic data' : 'Live, UCL MQTT';
+  if (wsOpen && S.service) $('conn').textContent = S.service.hosted ? 'none: this page runs the rig itself' : '127.0.0.1:' + localWsPort;
   $('link-broker').textContent = !S.service ? '--' : demo ? 'not used' : S.service.broker_connected ? 'connected' : 'offline';
   $('link-gateway').textContent = !S.service ? '--' : demo ? 'simulated' : String(S.service.gateway);
   $('link-nano').textContent = !r ? 'no packet yet' : 'boot ' + r.boot_id + (stale ? ', no packet for ' + secs + ' s' : ', last packet ' + secs + ' s ago');
@@ -1216,6 +1219,11 @@ function start() {
   if (IS_MOCK) document.title = 'Mock data · ' + document.title;
   $('mock-link').href = (IS_MOCK ? '/' : '/mock') + location.search;
   $('mock-link-t').textContent = IS_MOCK ? 'Open the real rig' : 'Open mock data';
+  if (HOSTED) {
+    $('mock-link').hidden = true;
+    $('set-share-h').textContent = 'This demo only';
+    $('set-share-h').nextElementSibling.textContent = 'In this online demo, changes apply to this browser tab and are forgotten when you close it. On the laptop running the dashboard they are saved and shared with every open page.';
+  }
   wireSettingsAndCal();
   document.addEventListener('click', event => {
     const t = event.target.closest('button');

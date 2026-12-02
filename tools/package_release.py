@@ -24,6 +24,7 @@ REQUIRED = ROOT_FILES + (
     'interface/web/index.html',
     'interface/web/app.js',
     'interface/web/style.css',
+    'interface/web/rig.js',
     'firmware/bioreactor_main/bioreactor_main.ino',
     'firmware/bioreactor_main/controller.h',
     'firmware/bioreactor_main/config.h',
