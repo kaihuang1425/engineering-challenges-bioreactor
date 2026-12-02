@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bioreactor – Group 31</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <!-- Graph library (MQTT is handled by mqtt_bridge.py) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+
+  <!-- TOP BAR: title, page tabs, connection status -->
+  <header>
+    <h1>Bioreactor <span class="muted">· Group 31</span></h1>
+    <nav>
+      <button class="tab active" data-page="monitor" type="button">Monitor</button>
+      <button class="tab" data-page="control" type="button">Control</button>
+      <button class="tab" data-page="errors" type="button">Errors <span id="err-badge" class="badge" hidden></span></button>
+    </nav>
+    <span id="conn">…</span>
+    <span id="age"></span>
+  </header>
+
+  <main>
+    <!-- ===== PAGE 1: MONITOR ===== -->
+    <section class="page" id="page-monitor">
+      <div class="tiles">
+        <div class="card tile" id="tile-temp">
+          <h2>Temperature</h2>
+          <div class="value"><span id="val-temp">--</span> <small>°C</small></div>
+          <div class="sub">SP <b id="sp-temp">--</b> · <span class="status" id="st-temp">–</span></div>
+        </div>
+        <div class="card tile" id="tile-ph">
+          <h2>pH</h2>
+          <div class="value"><span id="val-ph">--</span></div>
+          <div class="sub">SP <b id="sp-ph">--</b> · <span class="status" id="st-ph">–</span></div>
+        </div>
+        <div class="card tile" id="tile-rpm">
+          <h2>Stirrer</h2>
+          <div class="value"><span id="val-rpm">--</span> <small>rpm</small></div>
+          <div class="sub">SP <b id="sp-rpm">--</b> · <span class="status" id="st-rpm">–</span></div>
+        </div>
+      </div>
+
+      <p class="muted" id="actuators">–</p>
+
+      <!-- Graph toolbar: time window (x-axis zoom) + CSV -->
+      <div class="toolbar">
+        <span class="muted">Time window</span>
+        <button class="win" data-s="60" type="button">1 min</button>
+        <button class="win active" data-s="300" type="button">5 min</button>
+        <button class="win" data-s="900" type="button">15 min</button>
+        <button class="win" data-s="0" type="button">All</button>
+        <span class="spacer"></span>
+        <button id="csv-btn" type="button">⬇ CSV</button>
+      </div>
+
+      <!-- Graphs, each with its own y-axis range controls -->
+      <div class="charts">
+        <div class="card">
+          <div class="card-head"><h2>Temperature</h2>
+            <div class="yctl">Y <input id="ymin-temp" type="number" step="any" placeholder="min"> – <input id="ymax-temp" type="number" step="any" placeholder="max"> <button id="yauto-temp" type="button">Auto</button></div>
+          </div>
+          <div class="chart-box"><canvas id="chart-temp"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>pH</h2>
+            <div class="yctl">Y <input id="ymin-ph" type="number" step="any" placeholder="min"> – <input id="ymax-ph" type="number" step="any" placeholder="max"> <button id="yauto-ph" type="button">Auto</button></div>
+          </div>
+          <div class="chart-box"><canvas id="chart-ph"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Stirrer speed</h2>
+            <div class="yctl">Y <input id="ymin-rpm" type="number" step="any" placeholder="min"> – <input id="ymax-rpm" type="number" step="any" placeholder="max"> <button id="yauto-rpm" type="button">Auto</button></div>
+          </div>
+          <div class="chart-box"><canvas id="chart-rpm"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== PAGE 2: CONTROL ===== -->
+    <section class="page" id="page-control" hidden>
+      <form class="card" id="sp-form">
+        <h2>Setpoints</h2>
+        <table class="table">
+          <thead><tr><th></th><th>Current</th><th>New</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td>Temperature</td><td id="cur-temp">--</td>
+                <td><input id="in-temp" type="number" step="0.1" placeholder="25–35 °C"></td><td id="state-temp"></td></tr>
+            <tr><td>pH</td><td id="cur-ph">--</td>
+                <td><input id="in-ph" type="number" step="0.1" placeholder="3–7"></td><td id="state-ph"></td></tr>
+            <tr><td>Stirrer</td><td id="cur-rpm">--</td>
+                <td><input id="in-rpm" type="number" step="10" placeholder="500–1500 rpm"></td><td id="state-rpm"></td></tr>
+          </tbody>
+        </table>
+        <div class="toolbar">
+          <button type="submit" id="send-btn">Send</button>
+          <span id="form-msg" class="muted">Leave a box empty to keep its value.</span>
+        </div>
+      </form>
+    </section>
+
+    <!-- ===== PAGE 3: ERRORS ===== -->
+    <section class="page" id="page-errors" hidden>
+      <div class="card">
+        <div class="card-head"><h2>All errors</h2><button id="clear-errors" type="button">Clear</button></div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Time</th><th>Source</th><th>Subsystem</th><th>Message</th></tr></thead>
+            <tbody id="err-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>⚠ Ramp motors and pumps up gradually · Put the pH probe back in its bottle after use</footer>
+</body>
+</html>

@@ -1,0 +1,58 @@
+/* Calm grey look. Colour is only used when something is wrong. */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }           /* hidden pages really disappear */
+
+body { margin: 0; font-family: system-ui, Arial, sans-serif; background: #e6e6e6; color: #222; }
+.muted { color: #666; font-size: .85rem; }
+
+/* Top bar */
+header { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center;
+         padding: 8px 16px; background: #cfcfcf; border-bottom: 1px solid #999; }
+header h1 { font-size: 1.1rem; margin: 0; }
+nav { display: flex; gap: 4px; margin-right: auto; }
+.tab { border: 1px solid #999; background: #e9e9e9; border-radius: 4px; padding: 5px 12px; }
+.tab.active { background: #fff; border-color: #555; font-weight: bold; }
+.badge { background: #b00; color: #fff; border-radius: 99px; padding: 0 7px; font-size: .75rem; }
+#conn { font-weight: bold; padding: 4px 10px; border: 1px solid #888; border-radius: 4px; background: #f2f2f2; }
+
+/* Page layout */
+main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+.page { display: grid; gap: 14px; }
+.card { background: #f4f4f4; border: 1px solid #b5b5b5; border-radius: 6px; padding: 12px 14px; }
+.card h2 { font-size: 1rem; margin: 0 0 6px; color: #444; }
+.card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+
+/* Tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.value { font-size: 2.4rem; font-weight: bold; }
+.value small { font-size: 1rem; font-weight: normal; color: #555; }
+.sub { font-size: .95rem; }
+.status { font-weight: bold; }
+.tile.alarm { background: #fff3b0; border: 2px solid #b00; }
+.tile.alarm .status { color: #900; }
+
+/* Toolbar (time window, CSV, send button) */
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.toolbar .spacer { flex: 1; }
+.win.active { background: #fff; border-color: #555; font-weight: bold; }
+
+/* Graphs */
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+.chart-box { position: relative; height: 240px; }
+.yctl { font-size: .8rem; color: #555; }
+.yctl input { width: 4.5rem; padding: 2px 4px; font-size: .8rem; }
+.yctl button { padding: 2px 6px; font-size: .8rem; }
+
+/* Tables (setpoints + errors) */
+.table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+.table th, .table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #ccc; vertical-align: middle; }
+.table th { font-size: .8rem; color: #555; }
+.table input { width: 9rem; }
+.table-wrap { max-height: 70vh; overflow: auto; }
+
+/* Forms and buttons */
+input, button { font: inherit; padding: 4px 8px; }
+button { cursor: pointer; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+
+footer { padding: 10px 16px; font-size: .8rem; color: #444; background: #d8d8d8; border-top: 1px solid #aaa; }

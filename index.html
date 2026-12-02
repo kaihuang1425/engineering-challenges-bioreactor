@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Group 31 – Connected Bioreactor</title>
+  <link rel="icon" href="data:,">
+
+  <!-- Our own styling -->
+  <link rel="stylesheet" href="style.css">
+
+  <!-- Graph library from the internet (MQTT is handled by mqtt_bridge.py, so no MQTT library here) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+
+  <!-- Our own code (defer = run it after the page has loaded) -->
+  <script src="app.js" defer></script>
+</head>
+<body>
+
+  <!-- TOP BAR: title, connection status, last update, CSV button -->
+  <header>
+    <h1>Connected Bioreactor – Group 31</h1>
+    <span id="conn">… starting</span>
+    <span id="age"></span>
+    <button id="csv-btn" type="button">⬇ Download CSV</button>
+  </header>
+
+  <main>
+    <!-- ROW 1: three tiles showing the live values -->
+    <section class="row">
+      <div class="card tile" id="tile-temp">
+        <h2>Temperature</h2>
+        <div class="value"><span id="val-temp">--</span> <small>°C</small></div>
+        <div>Setpoint: <b id="sp-temp">--</b></div>
+        <div class="status" id="st-temp">– no data</div>
+        <div class="sp-state" id="state-temp"></div>
+      </div>
+
+      <div class="card tile" id="tile-ph">
+        <h2>pH</h2>
+        <div class="value"><span id="val-ph">--</span></div>
+        <div>Setpoint: <b id="sp-ph">--</b></div>
+        <div class="status" id="st-ph">– no data</div>
+        <div class="sp-state" id="state-ph"></div>
+      </div>
+
+      <div class="card tile" id="tile-rpm">
+        <h2>Stirrer speed</h2>
+        <div class="value"><span id="val-rpm">--</span> <small>rpm</small></div>
+        <div>Setpoint: <b id="sp-rpm">--</b></div>
+        <div class="status" id="st-rpm">– no data</div>
+        <div class="sp-state" id="state-rpm"></div>
+      </div>
+    </section>
+
+    <!-- One line showing how hard the heater, motor and pumps are working -->
+    <p class="muted" id="actuators">Heater – · Motor – · Acid pump – · Base pump –</p>
+
+    <!-- ROW 2: three graphs (filled in at Step 3) -->
+    <section class="row">
+      <div class="card"><h2>Temperature (°C)</h2><div class="chart-box"><canvas id="chart-temp"></canvas></div></div>
+      <div class="card"><h2>pH</h2><div class="chart-box"><canvas id="chart-ph"></canvas></div></div>
+      <div class="card"><h2>Stirrer speed (rpm)</h2><div class="chart-box"><canvas id="chart-rpm"></canvas></div></div>
+    </section>
+
+    <!-- ROW 3: setpoint form (left) and alerts list (right) -->
+    <section class="row">
+      <form class="card" id="sp-form">
+        <h2>Change setpoints</h2>
+        <p class="muted">Leave a box empty to keep its current value.</p>
+        <label>Temperature (25–35 °C) <input id="in-temp" type="number" step="0.1"></label>
+        <label>pH (3–7) <input id="in-ph" type="number" step="0.1"></label>
+        <label>Stirrer (500–1500 rpm) <input id="in-rpm" type="number" step="10"></label>
+        <button type="submit">Send setpoints</button>
+        <p id="form-msg" class="muted"></p>
+      </form>
+
+      <div class="card">
+        <h2>Alerts (fault detector)</h2>
+        <ul id="alerts"><li class="muted">No alerts yet</li></ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    ⚠ Safety: motors and pumps must speed up gradually (handled in the Nano code). After use, put the pH probe back in its storage bottle.
+  </footer>
+
+</body>
+</html>

@@ -3,6 +3,7 @@
 # Wi-Fi/eduroam credentials for the ESP32 sketches
 secrets.h
 secrets.n.h
+secrets.n
 
 # Local development and runtime files
 __pycache__/
