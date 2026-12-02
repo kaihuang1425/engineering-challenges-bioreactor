@@ -7,7 +7,8 @@
 (function () {
   const UINT32 = 0xffffffff;
   const RANGES = { temp: [25, 32.5], ph: [3, 7], rpm: [500, 1500] };
-  const TOPICS = { telemetry: 'group31/bioreactor/telemetry', alerts: 'group31/bioreactor/alerts' };
+  const ROOT = 'group31/bioreactor';
+  const TOPICS = Object.fromEntries(['telemetry', 'setpoints/set', 'command', 'ack', 'status', 'alerts'].map(t => [t, ROOT + '/' + t]));
   const round = (v, dp) => Math.round(v * Math.pow(10, dp)) / Math.pow(10, dp);
   const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
   const now = () => performance.now() / 1000;
@@ -312,6 +313,7 @@
     fresh(seconds) { return this.lastSample !== null && now() - this.lastSample < seconds; }
     status() {
       return { kind: 'status', mode: 'demo', hosted: true, broker_connected: true, gateway: 'online', controller_fresh: this.fresh(5),
+        broker: { host: 'engf0001.cs.ucl.ac.uk', port: 1883 }, topic_root: ROOT, mqtt: { state: 'off', detail: '' },
         age_s: this.lastSample === null ? null : now() - this.lastSample, commands_available: this.fresh(2),
         detector: 'running (advisory)', error: null, rejected_packets: 0, topics: TOPICS };
     }
@@ -344,6 +346,7 @@
         if (request.kind === 'demo') this.demo(request.action);
         else if (request.kind === 'settings') this.changeSettings(request);
         else if (request.kind === 'command') this.command(request.command);
+        else if (request.kind === 'source') throw new Error('This online copy cannot reach the real rig. Run py main.py on the laptop at the rig.');
         else throw new Error('Expected a semantic command');
       } catch (e) { this.emit({ kind: 'error', message: e.message }); }
     }

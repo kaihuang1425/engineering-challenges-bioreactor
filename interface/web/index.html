@@ -26,37 +26,9 @@
       <button type="button" class="r-tab" data-view="present">Present</button>
     </nav>
     <div class="r-tools">
-      <button type="button" class="r-status is-wait" id="status-btn" aria-expanded="false" aria-controls="link-pop"><span class="r-status-d" aria-hidden="true"></span><span id="mode">Connecting</span><span class="r-status-a" id="age">to the local service</span></button>
-      <button type="button" class="r-hbtn" id="run-btn" aria-expanded="false" aria-controls="run-menu">Run all<svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
-      <button type="button" class="r-hbtn" id="demo-btn" aria-expanded="false" aria-controls="demo-menu" hidden>Simulate<svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+      <button type="button" class="r-status is-wait" id="status-btn" aria-expanded="false" aria-controls="conn-panel" aria-haspopup="dialog"><span class="r-status-d" aria-hidden="true"></span><span id="mode">Connecting</span><span class="r-status-a" id="age">to the local service</span><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
       <button type="button" class="r-hbtn is-icon" id="bell" aria-label="Alerts" aria-expanded="false"><svg class="r-ico r-bellic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"></path></svg><span class="r-badge" id="bubble" hidden></span></button>
       <button type="button" class="r-hbtn is-icon" id="settings-btn" data-view="settings" aria-label="Settings and sensor calibration"><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"></circle><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8"></path></svg></button>
-
-      <div class="r-pop" id="link-pop" role="dialog" aria-label="Connection" hidden>
-        <h2 class="r-pop-h" id="link-h">Connecting</h2>
-        <dl class="r-rows">
-          <div class="r-row"><dt>Local service</dt><dd id="conn">starting</dd></div>
-          <div class="r-row"><dt>Broker</dt><dd id="link-broker">--</dd></div>
-          <div class="r-row"><dt>Gateway</dt><dd id="link-gateway">--</dd></div>
-          <div class="r-row"><dt>Nano</dt><dd id="link-nano">no packet yet</dd></div>
-          <div class="r-row"><dt>Fault detector</dt><dd id="link-detector">--</dd></div>
-        </dl>
-        <p class="r-fine" id="system-status"></p>
-        <p class="r-fine">The Nano owns actuator limits and interlocks. The PC detector only raises advisory alerts.</p>
-        <p class="r-fine">A command counts once the Nano acknowledges it; network delivery alone does not. Local control continues if the PC disconnects.</p>
-      </div>
-      <div class="r-menu" id="run-menu" role="dialog" aria-label="All three loops" hidden>
-        <div class="r-menu-h">All three loops</div>
-        <div class="r-slide"><input type="range" class="r-slide-in remote-control" id="start-all" min="0" max="100" step="1" value="0" aria-label="Slide to start all three loops" disabled><span class="r-slide-t" aria-hidden="true">Slide to start all</span></div>
-        <button type="button" class="r-mi remote-control" data-action="idle" data-target="all" disabled>Idle all</button>
-        <button type="button" class="r-mi remote-control" data-action="reset_faults" data-target="all" disabled>Reset faults</button>
-      </div>
-      <div class="r-menu" id="demo-menu" role="dialog" aria-label="Simulate a fault" hidden>
-        <div class="r-menu-h">Simulate a fault</div>
-        <button type="button" class="r-mi" data-demo="spike" aria-pressed="false">Temperature spike<span class="r-mi-s" aria-hidden="true"></span></button>
-        <button type="button" class="r-mi" data-demo="invalid" aria-pressed="false">Invalid pH reading<span class="r-mi-s" aria-hidden="true"></span></button>
-        <button type="button" class="r-mi" data-demo="pause" aria-pressed="false">Pause telemetry<span class="r-mi-s" aria-hidden="true"></span></button>
-      </div>
     </div>
   </div>
 </header>
@@ -66,13 +38,19 @@
   <span class="r-strip-dot" aria-hidden="true"></span><span class="r-strip-t" id="strip-t"></span><span class="r-strip-m" id="strip-m"></span><span class="r-strip-time" id="strip-time" hidden></span>
   <div class="r-strip-act">
     <button type="button" class="r-btn" id="strip-go" data-view="diagnose" hidden>Open Diagnose</button>
-    <div class="r-slide" id="strip-slide" hidden><input type="range" class="r-slide-in remote-control" id="strip-start" min="0" max="100" step="1" value="0" aria-label="Slide to start all three loops" disabled><span class="r-slide-t" aria-hidden="true">Slide to start all</span></div>
+    <button type="button" class="r-btn" id="strip-ops" data-view="operate" hidden>Open Operate</button>
   </div>
 </div>
 
 <main>
 
 <section class="r-page" id="view-operate" aria-label="Operate">
+  <div class="r-ops" role="group" aria-label="All three loops">
+    <span class="r-ops-l">All three loops</span>
+    <div class="r-slide"><input type="range" class="r-slide-in remote-control" id="start-all" min="0" max="100" step="1" value="0" aria-label="Slide to start all three loops" disabled><span class="r-slide-t" aria-hidden="true">Slide to start all</span></div>
+    <button type="button" class="r-btn remote-control" id="idle-all" data-action="idle" data-target="all" disabled>Idle all</button>
+    <button type="button" class="r-btn remote-control" id="reset-all" data-action="reset_faults" data-target="all" disabled>Reset faults</button>
+  </div>
   <div class="r-plates" id="plates"></div>
 </section>
 
@@ -159,11 +137,106 @@
   </section>
 </section>
 
+<!-- One subsystem in depth: Heating, pH or Stirring, opened from its name on Operate. app.js fills it for the chosen loop. -->
+<section class="r-page" id="view-loop" aria-labelledby="loop-name" hidden>
+  <div class="r-lh">
+    <button type="button" class="r-btn is-quiet r-back" data-view="operate"><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Operate</button>
+    <div class="r-seg r-lsw" role="group" aria-label="Subsystem">
+      <button type="button" class="r-seg-b" data-loop="temp" aria-pressed="false">Heating</button>
+      <button type="button" class="r-seg-b" data-loop="ph" aria-pressed="false">pH</button>
+      <button type="button" class="r-seg-b" data-loop="rpm" aria-pressed="false">Stirring</button>
+    </div>
+  </div>
+  <div class="r-lgrid">
+    <div class="r-lmain">
+      <div class="r-ltop">
+        <section class="r-panel r-lcard" id="loop-card" aria-labelledby="loop-name">
+          <div class="r-fp-h">
+            <h1 class="r-lname" id="loop-name">Heating</h1><span class="r-chip" id="loop-st" hidden></span>
+            <button type="button" class="r-rk remote-control" id="loop-rk" data-run="heat" aria-pressed="false" aria-label="Run heating" disabled><span class="r-rk-k"></span><span class="r-rk-h is-idle">Idle</span><span class="r-rk-h is-run">Run</span></button>
+          </div>
+          <div class="r-lread">
+            <div class="r-pv"><span class="r-pv-n" id="loop-val">--</span><span class="r-pv-u" id="loop-unit"></span></div>
+            <dl class="r-lkv">
+              <div><dt>Target</dt><dd><span class="r-tgt-v" id="loop-sp">--</span></dd></div>
+              <div><dt>Gap</dt><dd id="loop-dev">--</dd></div>
+              <div><dt id="loop-run-l">Running</dt><dd id="loop-run">--</dd></div>
+            </dl>
+          </div>
+          <p class="r-lci" id="loop-ci" hidden></p>
+          <div class="r-fault" id="loop-fault" hidden><span class="r-fault-t"></span><button type="button" class="r-btn remote-control" id="loop-reset" data-action="reset_faults" data-target="heat" disabled>Reset</button></div>
+          <div class="r-msg" id="loop-msg" hidden><span class="r-msg-t"></span><span class="r-beam" hidden></span></div>
+        </section>
+        <form class="r-panel r-pad r-lform" id="loop-form" novalidate aria-labelledby="loop-form-h">
+          <div class="r-lform-h"><h2 class="r-h2" id="loop-form-h">Change the target</h2><span class="r-range" id="loop-range"></span></div>
+          <div class="r-stepper">
+            <button type="button" class="r-step" data-lnudge="-1" aria-label="Lower the new target"><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"></path></svg></button>
+            <input class="r-field r-lfield" id="loop-in" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="New target" aria-describedby="loop-err loop-hint">
+            <button type="button" class="r-step" data-lnudge="1" aria-label="Raise the new target"><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"></path></svg></button>
+            <span class="r-lunit" id="loop-in-u"></span>
+            <button type="submit" class="r-btn is-primary" id="loop-send">Send</button>
+          </div>
+          <input type="range" class="r-lslider" id="loop-slider" aria-label="New target">
+          <div class="r-lends" aria-hidden="true"><span id="loop-min"></span><span id="loop-max"></span></div>
+          <p class="r-err" id="loop-err" role="alert" hidden></p>
+          <div class="r-ask" id="loop-ask" hidden><span class="r-ask-t"></span><div class="r-slide"><input type="range" class="r-slide-in" id="loop-slide" min="0" max="100" step="1" value="0" aria-label="Slide to send the new target"><span class="r-slide-t" aria-hidden="true">Slide to send</span></div><button type="button" class="r-btn is-quiet" id="loop-keep">Keep</button></div>
+          <p class="r-note" id="loop-hint"></p>
+        </form>
+      </div>
+      <section class="r-panel" aria-label="History">
+        <div class="r-tools2">
+          <div class="r-seg" role="group" aria-label="Time shown">
+            <button type="button" class="r-seg-b" data-lrange="60" aria-pressed="false">1 min</button>
+            <button type="button" class="r-seg-b is-on" data-lrange="300" aria-pressed="true">5 min</button>
+            <button type="button" class="r-seg-b" data-lrange="900" aria-pressed="false">15 min</button>
+          </div>
+          <span class="r-hint">Hover or tap to read any moment.</span>
+        </div>
+        <div class="r-lanes" id="loop-lanes">
+          <div class="r-lane is-tall" id="loop-lane">
+            <span class="r-lane-n" id="loop-lane-n"></span>
+            <div class="r-plot"><div class="r-spans"></div><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><rect class="r-c-band" x="0" width="1000"></rect><path class="r-c-sp"></path><path class="r-c-pv"></path><path class="r-c-out"></path></svg><span class="r-edge" hidden></span><span class="r-end" hidden></span><div class="r-doses"></div><div class="r-hov" hidden><span class="r-hd"></span><span class="r-tip"><span class="r-tip-v"></span><span class="r-tip-g"></span></span></div><span class="r-empty" hidden>No data yet</span></div>
+            <span class="r-yl is-top"></span><span class="r-yl is-bot"></span>
+          </div>
+          <div class="r-lane is-mid" id="loop-out">
+            <span class="r-lane-n" id="loop-out-n"></span>
+            <div class="r-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="r-o-a"></path><path class="r-o-l"></path></svg><div class="r-doses"></div><div class="r-hov" hidden><span class="r-hd"></span><span class="r-tip"><span class="r-tip-v"></span><span class="r-tip-g"></span></span></div></div>
+            <span class="r-yl is-top" id="loop-out-top"></span><span class="r-yl is-bot" id="loop-out-bot"></span>
+          </div>
+          <div class="r-lane is-short" id="loop-z">
+            <span class="r-lane-n">Detector<span class="r-lane-s" id="loop-z-l">alarm above 3.5</span></span>
+            <div class="r-plot"><div class="r-spans"></div><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="r-d-zf"></path><path class="r-d-th"></path><path class="r-d-z"></path></svg><div class="r-hov" hidden><span class="r-hd"></span><span class="r-tip"><span class="r-tip-v"></span><span class="r-tip-g"></span></span></div></div>
+            <span class="r-yl is-th" id="loop-z-y">3.5</span>
+          </div>
+          <div class="r-xwrap" aria-hidden="true"><span class="r-xhair" id="loop-xhair" hidden></span></div>
+        </div>
+        <div class="r-xax" id="loop-xax" aria-hidden="true"></div>
+      </section>
+    </div>
+    <aside class="r-lside">
+      <section class="r-panel" id="loop-budget" aria-labelledby="loop-budget-h" hidden>
+        <div class="r-log-h"><h2 class="r-log-n" id="loop-budget-h">Dose budget</h2><span class="r-log-c">per pump since the Nano started</span></div>
+        <div id="loop-bud"></div>
+        <p class="r-note r-bud-n">A pump stops for good at its limit, until the Nano restarts.</p>
+      </section>
+      <section class="r-panel" aria-labelledby="loop-sig-h">
+        <div class="r-log-h"><h2 class="r-log-n" id="loop-sig-h">Signals now</h2></div>
+        <div class="r-sig" id="loop-sig"></div>
+      </section>
+      <section class="r-panel" aria-labelledby="loop-ev-h">
+        <div class="r-log-h"><h2 class="r-log-n" id="loop-ev-h">Recent events</h2></div>
+        <ul class="r-log" id="loop-log"></ul>
+        <p class="r-none" id="loop-log-none">Nothing yet</p>
+      </section>
+      <p class="r-note" id="loop-note" hidden>After use, put the pH probe back in its storage bottle.</p>
+    </aside>
+  </div>
+</section>
+
 <section class="r-page" id="view-settings" aria-labelledby="h-settings" hidden>
   <div class="r-ph">
     <h1 class="r-h1" id="h-settings">Settings</h1>
     <div class="r-ph-r">
-      <a class="r-btn" id="mock-link" href="/mock" target="_blank" rel="noopener"><span id="mock-link-t">Open mock data</span><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16L16 8M9 8h7v7"></path></svg></a>
       <button type="button" class="r-btn" data-view="cal">Calibrate sensors<svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button>
     </div>
   </div>
@@ -176,6 +249,11 @@
         <dl class="r-rows"><div class="r-row"><dt>Last changed</dt><dd id="set-updated">never</dd></div></dl>
         <p class="r-err" id="set-err" role="alert" hidden></p>
         <button type="button" class="r-btn" id="set-reset">Reset to defaults</button>
+      </section>
+      <section class="r-panel r-pad" aria-labelledby="set-conn-h">
+        <h2 class="r-h2" id="set-conn-h">Real or simulated rig, and MQTT</h2>
+        <p class="r-note">Choose where the data comes from, and the MQTT broker and topics, with the status button at the top right.</p>
+        <button type="button" class="r-btn" data-open-conn>Open Connection</button>
       </section>
       <section class="r-panel r-pad" aria-labelledby="set-fw-h">
         <h2 class="r-h2" id="set-fw-h">Set on the Nano instead</h2>
@@ -252,6 +330,41 @@
   <div class="r-log-h"><h2 class="r-log-n">Alerts</h2><button type="button" class="r-btn is-quiet" id="drawer-close">Close</button></div>
   <ul class="r-al" id="alerts"></ul>
   <p class="r-none" id="alerts-none">No alerts yet</p>
+</aside>
+
+<aside class="r-drawer r-conn" id="conn-panel" role="dialog" aria-labelledby="conn-h" hidden>
+  <div class="r-log-h"><h2 class="r-log-n" id="conn-h">Connection</h2><button type="button" class="r-btn is-quiet" id="conn-close">Close</button></div>
+  <div class="r-cbody">
+    <div class="r-seg r-src" role="radiogroup" aria-label="Where the data comes from">
+      <button type="button" class="r-seg-b" role="radio" data-source="live" aria-checked="false">Real rig (MQTT)</button>
+      <button type="button" class="r-seg-b" role="radio" data-source="demo" aria-checked="false">Simulated rig</button>
+    </div>
+    <p class="r-note" id="src-note"></p>
+    <form class="r-mqf" id="mq-form" novalidate hidden>
+      <label class="r-fl" for="mq-host"><span>Broker address</span><input class="r-field" id="mq-host" type="text" autocomplete="off" spellcheck="false" placeholder="engf0001.cs.ucl.ac.uk"></label>
+      <label class="r-fl" for="mq-port"><span>Port</span><input class="r-field" id="mq-port" type="text" inputmode="numeric" autocomplete="off" placeholder="1883"></label>
+      <label class="r-fl" for="mq-root-in"><span>Topic root</span><input class="r-field" id="mq-root-in" type="text" autocomplete="off" spellcheck="false" placeholder="group31/bioreactor"></label>
+      <p class="r-err" id="mq-err" role="alert" hidden></p>
+      <div class="r-mqa"><button type="submit" class="r-btn is-primary" id="mq-save">Connect</button><button type="button" class="r-btn is-quiet" id="mq-defaults">Use the UCL defaults</button></div>
+    </form>
+    <dl class="r-rows" id="conn-rows">
+      <div class="r-row"><dt>MQTT broker</dt><dd id="mq-conn">--</dd></div>
+      <div class="r-row"><dt>Gateway</dt><dd id="link-gateway">--</dd></div>
+      <div class="r-row"><dt>Nano</dt><dd id="link-nano">no packet yet</dd></div>
+      <div class="r-row"><dt>Fault detector</dt><dd id="link-detector">--</dd></div>
+      <div class="r-row"><dt>This page's link</dt><dd id="conn">starting</dd></div>
+    </dl>
+    <details class="r-det" id="mq-topics-box"><summary>The six MQTT topics</summary><dl class="r-rows r-mono" id="mq-topics"></dl>
+      <p class="r-note">The gateway must use the same broker and topic root: <code>MQTT_HOST</code>, <code>MQTT_PORT</code> and <code>MQTT_TOPIC_ROOT</code> in <code>firmware/gateway/gateway_config.h</code>.</p></details>
+    <section class="r-faults" id="sim-faults" aria-labelledby="sim-faults-h" hidden>
+      <h3 class="r-h2" id="sim-faults-h">Try a fault on the simulated rig</h3>
+      <button type="button" class="r-mi" data-demo="spike" aria-pressed="false">Temperature spike<span class="r-mi-s" aria-hidden="true"></span></button>
+      <button type="button" class="r-mi" data-demo="invalid" aria-pressed="false">Invalid pH reading<span class="r-mi-s" aria-hidden="true"></span></button>
+      <button type="button" class="r-mi" data-demo="pause" aria-pressed="false">Pause telemetry<span class="r-mi-s" aria-hidden="true"></span></button>
+    </section>
+    <p class="r-fine" id="system-status"></p>
+    <p class="r-fine">The Nano owns the limits and interlocks, and keeps control if this laptop disconnects. A command counts only once the Nano acknowledges it.</p>
+  </div>
 </aside>
 
 <div class="r-toast" id="toast" role="status" aria-live="polite" hidden>

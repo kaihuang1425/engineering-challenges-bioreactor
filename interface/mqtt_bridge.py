@@ -3,10 +3,11 @@
 Browser traffic uses native WebSockets. MQTT stays between Python and UCL.
 Nothing in this file is a physical safety interlock: the Nano owns control.
 
-Two dashboards are served side by side: / shows the real rig (or the demo
-simulator with --demo), and /mock always shows a separate simulated rig, so
-anyone can see how the visuals behave without touching the real one. Settings
-changed on either page are shared by both and saved in interface/settings.json.
+Two dashboards are served side by side: / shows the real rig over MQTT or the
+simulated rig, whichever the Connection panel (or --live / --demo) chose, and
+/mock always shows a separate simulated rig. The source and the MQTT broker,
+port and topic root can be changed from the page while this runs; they and the
+dashboard settings are shared by every page and saved in interface/settings.json.
 """
 import asyncio
 from functools import partial
@@ -25,7 +26,7 @@ from interface.model import BioreactorModel, Packet
 from interface import calibration
 from interface.protocol import RANGES, parse_json
 from interface.fault_detector import FaultDetector
-from interface.settings import Settings
+from interface.settings import Settings, validate_mqtt
 from interface.simulator import DemoBioreactor
 
 WEB_ROOT = Path(__file__).parent / 'web'
@@ -83,6 +84,8 @@ class DashboardService:
         self.last_demo_sample = None
         self.model.broker_connected = demo
         self.model.gateway_status = 'online' if demo else 'unknown'
+        # MQTT link state for the Connection panel: off (simulated), connecting, connected, failed.
+        self.mqtt_state, self.mqtt_detail = ('off', '') if demo else ('connecting', '')
         # The separate simulated rig behind /mock (never connected to MQTT or hardware).
         self.mock = None if self.mode == 'mock' else DashboardService(
             demo=True, topic_root=topic_root, settings=self.settings, mode='mock', peers=self.peers)
@@ -93,6 +96,8 @@ class DashboardService:
                 'gateway': self.model.gateway_status,
                 'controller_fresh': self.model.fresh(), 'age_s': self.model.age(),
                 'commands_available': self.model.fresh(2) and self.model.broker_connected and self.model.gateway_status == 'online',
+                'broker': {'host': self.host, 'port': self.port}, 'topic_root': self.root,
+                'mqtt': {'state': self.mqtt_state, 'detail': self.mqtt_detail},
                 'detector': 'running (advisory)', 'error': self.last_error,
                 'rejected_packets': self.model.rejected_packets, 'topics': self.topics}
 
@@ -180,6 +185,9 @@ class DashboardService:
                     if request.get('kind') == 'settings':
                         await self.change_settings(request)
                         continue
+                    if request.get('kind') == 'source':
+                        await self.set_source(request)
+                        continue
                     if set(request) != {'kind', 'command'} or request['kind'] != 'command':
                         raise ValueError('Expected a semantic command')
                     command = self.controller.prepare_command(request['command'])
@@ -218,6 +226,55 @@ class DashboardService:
             service.detector.configure(**self.settings.detector_kwargs())
             await service.broadcast(message)
 
+    async def set_source(self, request):
+        """Switch between the real rig (MQTT) and the simulated rig, or reconnect MQTT with a new broker or topic root."""
+        if self.mode == 'mock':
+            raise ValueError('This page always shows the separate simulated rig. Open the main dashboard to change the source.')
+        if not set(request) <= {'kind', 'source', 'host', 'port', 'topic_root'}:
+            raise ValueError('Unknown connection field')
+        source = request.get('source')
+        if source not in ('live', 'demo'):
+            raise ValueError('Choose the real rig or the simulated rig.')
+        host, port, root = self.host, self.port, self.root
+        if source == 'live' or {'host', 'port', 'topic_root'} & set(request):
+            host, port, root = validate_mqtt(request.get('host', self.host), request.get('port', self.port),
+                                             request.get('topic_root', self.root))
+        changed = (source == 'demo') != self.demo or (source == 'live' and (host, port, root) != (self.host, self.port, self.root))
+        saved = True
+        try:
+            self.settings.save_connection(source, host, port, root)
+        except OSError:
+            saved = False
+        if changed:
+            await self.switch(source, host, port, root)
+        await self.broadcast({'kind': 'source', 'mode': self.mode, 'changed': changed, 'saved': saved})
+        await self.broadcast(self.status())
+
+    async def switch(self, source, host, port, root):
+        old = self.client
+        self.client = None
+        if old:
+            # Stopping paho joins its network thread, so do it off the event loop.
+            await asyncio.get_running_loop().run_in_executor(None, lambda: (old.disconnect(), old.loop_stop()))
+        self.demo = source == 'demo'
+        self.mode = 'demo' if self.demo else 'live'
+        self.host, self.port, self.root = host, port, root
+        self.topics = {suffix: self.root + '/' + suffix for suffix in ('telemetry', 'setpoints/set', 'command', 'ack', 'status', 'alerts')}
+        # A fresh start: nothing from the other source may look like current data or answer a command.
+        self.model = BioreactorModel()
+        self.controller = DashboardController(self.model)
+        self.detector = FaultDetector(**self.settings.detector_kwargs())
+        self.alert_history = []
+        self.last_error = None
+        self.last_demo_sample = None
+        self.simulator = DemoBioreactor() if self.demo else None
+        self.model.broker_connected = self.demo
+        self.model.gateway_status = 'online' if self.demo else 'unknown'
+        self.mqtt_state, self.mqtt_detail = ('off', '') if self.demo else ('connecting', '')
+        print(('Switched to the simulated rig' if self.demo else f'Switched to the real rig: {host}:{port}, topics {root}/...'), flush=True)
+        if not self.demo:
+            self.start_mqtt()
+
     async def route(self, ws):
         """/mock connections go to the simulated rig; everything else to this one."""
         path = ws.request.path.split('?')[0] if ws.request else '/'
@@ -251,27 +308,35 @@ class DashboardService:
 
     def start_mqtt(self):
         import paho.mqtt.client as mqtt
-        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id='group31_pc_' + self.detector_id)
+        client = self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id='group31_pc_' + self.detector_id)
         username = os.environ.get('MQTT_USERNAME')
         if username:
             self.client.username_pw_set(username, os.environ.get('MQTT_PASSWORD', ''))
         self.client.max_queued_messages_set(32)
         self.client.reconnect_delay_set(min_delay=1, max_delay=15)
-        def set_connection(connected):
+        where = f'{self.host}:{self.port}'
+        def set_connection(connected, state, detail=''):
+            if self.client is not client:
+                return  # an old link, replaced from the Connection panel
             self.model.broker_connected = connected
+            self.mqtt_state, self.mqtt_detail = state, detail
             if not connected:
                 self.model.gateway_status = 'unknown'
         def on_connect(client, userdata, flags, reason, properties):
-            self.loop.call_soon_threadsafe(set_connection, reason == 0)
-            if reason == 0:
+            ok = not reason.is_failure if hasattr(reason, 'is_failure') else reason == 0
+            self.loop.call_soon_threadsafe(set_connection, ok, 'connected' if ok else 'failed',
+                                           '' if ok else f'The broker at {where} refused the connection ({reason}).')
+            if ok:
                 client.subscribe([(self.topics[k], 1 if k != 'telemetry' else 0) for k in ('telemetry', 'ack', 'status', 'alerts')])
         def on_disconnect(client, userdata, flags, reason, properties):
-            self.loop.call_soon_threadsafe(set_connection, False)
+            self.loop.call_soon_threadsafe(set_connection, False, 'connecting', f'Lost the broker at {where}; retrying.')
         def on_connect_fail(client, userdata):
-            self.loop.call_soon_threadsafe(set_connection, False)
+            self.loop.call_soon_threadsafe(set_connection, False, 'failed',
+                                           f'Cannot reach {where}. Check the address and port; the UCL broker only works on the UCL network. Retrying.')
         def on_message(client, userdata, message):
             # Paho has its own thread; all state updates run on the asyncio loop.
-            asyncio.run_coroutine_threadsafe(self.ingest(message.topic, bytes(message.payload), message.retain), self.loop)
+            if self.client is client:
+                asyncio.run_coroutine_threadsafe(self.ingest(message.topic, bytes(message.payload), message.retain), self.loop)
         self.client.on_connect = on_connect
         self.client.on_disconnect = on_disconnect
         self.client.on_connect_fail = on_connect_fail
@@ -290,7 +355,7 @@ class DashboardService:
         mode = 'DEMO: synthetic signals; no MQTT connection and no hardware' if self.demo else f'LIVE: {self.host}:{self.port}; waiting for fresh Nano telemetry'
         print(mode, flush=True)
         print(f'Dashboard: http://127.0.0.1:{http_port}/?ws={ws_port}', flush=True)
-        print(f'Mock data: http://127.0.0.1:{http_port}/mock?ws={ws_port}  (separate simulated rig)', flush=True)
+        print('Switch between the real rig and the simulated rig, or change the MQTT broker, from the status button at the top right.', flush=True)
         origins = [f'http://127.0.0.1:{http_port}', f'http://localhost:{http_port}']
         try:
             async with serve(self.route, '127.0.0.1', ws_port, origins=origins,

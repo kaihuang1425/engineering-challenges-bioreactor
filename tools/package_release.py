@@ -11,7 +11,9 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-ROOT_FILES = ('main.py', 'requirements.txt', 'README.md', 'INTEGRATION.md', '.gitignore')
+ROOT_FILES = ('main.py', 'requirements.txt', '.gitignore')
+# The guides travel in the zip but are kept off GitHub, so a fresh clone builds without them.
+ROOT_DOCS = ('README.md', 'INTEGRATION.md', 'AGENTS.md', 'CLAUDE.md')
 SOURCE_DIRS = ('firmware', 'interface', 'docs', 'protocol', 'tests', 'tools')
 REQUIRED = ROOT_FILES + (
     'interface/__init__.py',
@@ -53,7 +55,7 @@ def build(output):
     missing = [name for name in REQUIRED if not (ROOT / name).is_file()]
     if missing:
         raise RuntimeError('Required source files missing: ' + ', '.join(missing))
-    selected = {ROOT / name for name in ROOT_FILES}
+    selected = {ROOT / name for name in ROOT_FILES} | {ROOT / name for name in ROOT_DOCS if (ROOT / name).is_file()}
     for directory in SOURCE_DIRS:
         selected.update(path for path in (ROOT / directory).rglob('*') if included(path))
     selected = sorted(selected, key=lambda path: str(path.relative_to(ROOT)))

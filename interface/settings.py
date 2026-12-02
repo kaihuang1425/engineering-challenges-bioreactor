@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
 
 SETTINGS_FILE = Path(__file__).parent / 'settings.json'
@@ -30,12 +31,39 @@ FIELDS = {
 }
 INTEGER = {'chart_window_s', 'tol_rpm', 'step_rpm', 'det_sustain_s', 'det_window', 'det_warmup'}
 
+# Where the real rig's data comes from. Changed on the dashboard's Connection panel and remembered here, so
+# `python main.py` with no flags reopens the same source. The gateway's gateway_config.h must use the same values.
+MQTT_DEFAULTS = {'source': 'demo', 'host': 'engf0001.cs.ucl.ac.uk', 'port': 1883, 'topic_root': 'group31/bioreactor'}
+HOST_RE = re.compile(r'(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\Z')
+ROOT_RE = re.compile(r'[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\Z')
+
+
+def validate_mqtt(host, port, topic_root):
+    """Return (host, port, topic_root) cleaned, or raise ValueError saying how to fix it."""
+    host = host.strip() if isinstance(host, str) else ''
+    if not host:
+        raise ValueError("Enter the broker's address, for example engf0001.cs.ucl.ac.uk.")
+    if '://' in host or ':' in host or '/' in host:
+        raise ValueError('Give only the broker name: no mqtt://, no slash, and the port in its own box.')
+    if not HOST_RE.match(host):
+        raise ValueError('That broker address has characters a host name cannot have. Use letters, digits, dots and dashes.')
+    if isinstance(port, str) and port.strip().isdigit():
+        port = int(port.strip())
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError('The port must be a whole number from 1 to 65535. The UCL broker uses 1883.')
+    topic_root = topic_root.strip().strip('/') if isinstance(topic_root, str) else ''
+    if not topic_root or len(topic_root) > 100 or not ROOT_RE.match(topic_root):
+        raise ValueError('The topic root is letters, digits, - and _ in parts separated by /, with no spaces, + or #. '
+                         'For example group31/bioreactor.')
+    return host, port, topic_root
+
 
 class Settings:
     def __init__(self, path=SETTINGS_FILE):
         self.path = Path(path) if path else None
         self.values = {key: field[0] for key, field in FIELDS.items()}
         self.updated = None
+        self.mqtt = {}
         self.load()
 
     def load(self):
@@ -45,6 +73,15 @@ class Settings:
             data = json.loads(self.path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return
+        saved_mqtt = data.get('mqtt') if isinstance(data, dict) else None
+        if isinstance(saved_mqtt, dict):
+            try:
+                host, port, topic_root = validate_mqtt(saved_mqtt.get('host'), saved_mqtt.get('port'), saved_mqtt.get('topic_root'))
+                self.mqtt = {'host': host, 'port': port, 'topic_root': topic_root}
+            except ValueError:
+                self.mqtt = {}  # a hand-edited entry that no longer checks out falls back to the defaults
+            if saved_mqtt.get('source') in ('live', 'demo'):
+                self.mqtt['source'] = saved_mqtt['source']
         stored = data.get('values') if isinstance(data, dict) else None
         if not isinstance(stored, dict):
             return
@@ -89,6 +126,10 @@ class Settings:
         self.values = {key: field[0] for key, field in FIELDS.items()}
         self._touch()
 
+    def save_connection(self, source, host, port, topic_root):
+        self.mqtt = {'source': source, 'host': host, 'port': port, 'topic_root': topic_root}
+        self._touch()
+
     def _touch(self):
         self.updated = datetime.now(timezone.utc).isoformat(timespec='seconds')
         if not self.path:
@@ -97,7 +138,7 @@ class Settings:
         handle, temporary = tempfile.mkstemp(dir=self.path.parent, prefix='.settings-', suffix='.json')
         try:
             with os.fdopen(handle, 'w', encoding='utf-8') as file:
-                json.dump({'values': self.values, 'updated': self.updated}, file, indent=2)
+                json.dump({'values': self.values, 'updated': self.updated, 'mqtt': self.mqtt}, file, indent=2)
             os.replace(temporary, self.path)
         except OSError:
             try:

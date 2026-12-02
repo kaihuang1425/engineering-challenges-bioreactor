@@ -50,6 +50,28 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(confirmed['ack']['source'], 'nano')
             self.assertEqual(self.service.simulator.sp['temp'], 31)
 
+    async def test_connection_panel_switches_source_and_checks_broker_settings(self):
+        async with connect(self.url, origin='http://127.0.0.1:8000') as ws:
+            await recv_kind(ws, 'calibration')
+            for bad, words in (({'host': 'mqtt://engf0001.cs.ucl.ac.uk'}, 'broker name'), ({'port': 70000}, 'port'),
+                               ({'topic_root': 'group31/#'}, 'topic root'), ({'host': ''}, "broker's address")):
+                await ws.send(json.dumps({'kind': 'source', 'source': 'live', **bad}))
+                self.assertIn(words, (await recv_kind(ws, 'error'))['message'])
+            self.assertEqual(self.service.mode, 'demo')
+            # .invalid never resolves, so this exercises a failing broker without contacting anyone.
+            await ws.send(json.dumps({'kind': 'source', 'source': 'live', 'host': 'broker.invalid', 'port': 1883, 'topic_root': '/lab/rig/'}))
+            switched = await recv_kind(ws, 'source')
+            self.assertEqual((switched['mode'], switched['changed']), ('live', True))
+            self.assertEqual(self.service.topics['telemetry'], 'lab/rig/telemetry')
+            self.assertEqual(self.service.settings.mqtt, {'source': 'live', 'host': 'broker.invalid', 'port': 1883, 'topic_root': 'lab/rig'})
+            await ws.send(json.dumps({'kind': 'source', 'source': 'demo'}))
+            back = await recv_kind(ws, 'source')
+            self.assertEqual((back['mode'], self.service.demo, self.service.client), ('demo', True, None))
+        async with connect(self.url + '/mock', origin='http://127.0.0.1:8000') as mock:
+            await recv_kind(mock, 'calibration')
+            await mock.send(json.dumps({'kind': 'source', 'source': 'live'}))
+            self.assertIn('separate simulated rig', (await recv_kind(mock, 'error'))['message'])
+
     async def test_untrusted_origin_rejected(self):
         with self.assertRaises(InvalidStatus) as error:
             async with connect(self.url, origin='https://untrusted.example'): pass
