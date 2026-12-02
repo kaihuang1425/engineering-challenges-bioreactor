@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Group 31 – Connected Bioreactor</title>
+  <link rel="icon" href="data:,">
+  <!-- DM Sans and JetBrains Mono from Google Fonts. Loaded without blocking the page: with no network it draws in the
+       system face straight away and works the same. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&amp;family=JetBrains+Mono:wght@400..600&amp;display=swap" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+<div class="r" id="app">
+
+<header class="r-bar">
+  <div class="r-bar-in">
+    <div class="r-brand"><span class="r-mark" aria-hidden="true"><svg class="r-ico" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5.5 9.5A2 2 0 0 0 6.2 21.5h11.6a2 2 0 0 0 1.7-3L14 9V3M7.5 15h9"></path></svg></span>Bioreactor</div>
+    <nav class="r-nav" aria-label="Pages">
+      <button type="button" class="r-tab is-on" data-view="operate" aria-current="page">Operate</button>
+      <button type="button" class="r-tab" data-view="diagnose">Diagnose</button>
+      <button type="button" class="r-tab" data-view="present">Present</button>
+    </nav>
+    <div class="r-tools">
+      <button type="button" class="r-status is-wait" id="status-btn" aria-expanded="false" aria-controls="link-pop"><span class="r-status-d" aria-hidden="true"></span><span id="mode">Connecting</span><span class="r-status-a" id="age">to the local service</span></button>
+      <button type="button" class="r-hbtn" id="run-btn" aria-expanded="false" aria-controls="run-menu">Run all<svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+      <button type="button" class="r-hbtn" id="demo-btn" aria-expanded="false" aria-controls="demo-menu" hidden>Simulate<svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+      <button type="button" class="r-hbtn is-icon" id="bell" aria-label="Alerts" aria-expanded="false"><svg class="r-ico r-bellic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"></path></svg><span class="r-badge" id="bubble" hidden></span></button>
+      <button type="button" class="r-hbtn is-icon" id="settings-btn" data-view="settings" aria-label="Settings and sensor calibration"><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"></circle><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8"></path></svg></button>
+
+      <div class="r-pop" id="link-pop" role="dialog" aria-label="Connection" hidden>
+        <h2 class="r-pop-h" id="link-h">Connecting</h2>
+        <dl class="r-rows">
+          <div class="r-row"><dt>Local service</dt><dd id="conn">starting</dd></div>
+          <div class="r-row"><dt>Broker</dt><dd id="link-broker">--</dd></div>
+          <div class="r-row"><dt>Gateway</dt><dd id="link-gateway">--</dd></div>
+          <div class="r-row"><dt>Nano</dt><dd id="link-nano">no packet yet</dd></div>
+          <div class="r-row"><dt>Fault detector</dt><dd id="link-detector">--</dd></div>
+        </dl>
+        <p class="r-fine" id="system-status"></p>
+        <p class="r-fine">The Nano owns actuator limits and interlocks. The PC detector only raises advisory alerts.</p>
+        <p class="r-fine">A command counts once the Nano acknowledges it; network delivery alone does not. Local control continues if the PC disconnects.</p>
+      </div>
+      <div class="r-menu" id="run-menu" role="dialog" aria-label="All three loops" hidden>
+        <div class="r-menu-h">All three loops</div>
+        <div class="r-slide"><input type="range" class="r-slide-in remote-control" id="start-all" min="0" max="100" step="1" value="0" aria-label="Slide to start all three loops" disabled><span class="r-slide-t" aria-hidden="true">Slide to start all</span></div>
+        <button type="button" class="r-mi remote-control" data-action="idle" data-target="all" disabled>Idle all</button>
+        <button type="button" class="r-mi remote-control" data-action="reset_faults" data-target="all" disabled>Reset faults</button>
+      </div>
+      <div class="r-menu" id="demo-menu" role="dialog" aria-label="Simulate a fault" hidden>
+        <div class="r-menu-h">Simulate a fault</div>
+        <button type="button" class="r-mi" data-demo="spike" aria-pressed="false">Temperature spike<span class="r-mi-s" aria-hidden="true"></span></button>
+        <button type="button" class="r-mi" data-demo="invalid" aria-pressed="false">Invalid pH reading<span class="r-mi-s" aria-hidden="true"></span></button>
+        <button type="button" class="r-mi" data-demo="pause" aria-pressed="false">Pause telemetry<span class="r-mi-s" aria-hidden="true"></span></button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- Shown only when a person is needed: a live alarm, no data, or loops left idle. -->
+<div class="r-strip" id="strip" role="status" hidden>
+  <span class="r-strip-dot" aria-hidden="true"></span><span class="r-strip-t" id="strip-t"></span><span class="r-strip-m" id="strip-m"></span><span class="r-strip-time" id="strip-time" hidden></span>
+  <div class="r-strip-act">
+    <button type="button" class="r-btn" id="strip-go" data-view="diagnose" hidden>Open Diagnose</button>
+    <div class="r-slide" id="strip-slide" hidden><input type="range" class="r-slide-in remote-control" id="strip-start" min="0" max="100" step="1" value="0" aria-label="Slide to start all three loops" disabled><span class="r-slide-t" aria-hidden="true">Slide to start all</span></div>
+  </div>
+</div>
+
+<main>
+
+<section class="r-page" id="view-operate" aria-label="Operate">
+  <div class="r-plates" id="plates"></div>
+</section>
+
+<section class="r-page" id="view-diagnose" aria-label="Diagnose" hidden>
+  <div class="r-dg">
+    <section class="r-panel" aria-label="Trends on one time axis">
+      <div class="r-tools2">
+        <div class="r-seg" role="group" aria-label="Time shown">
+          <button type="button" class="r-seg-b" data-range="60" aria-pressed="false">1 min</button>
+          <button type="button" class="r-seg-b is-on" data-range="300" aria-pressed="true">5 min</button>
+          <button type="button" class="r-seg-b" data-range="900" aria-pressed="false">15 min</button>
+        </div>
+        <span class="r-hint">Each chart zooms to its own data. Hover to read any moment.</span>
+        <button type="button" class="r-btn" id="csv-btn" disabled><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 18px; height: 18px"><circle class="r-dlr-bg" cx="12" cy="12" r="9.5"></circle><circle class="r-dlr-p" cx="12" cy="12" r="9.5" pathLength="100"></circle><path class="r-dlr-a" d="M12 7.5v8M8.8 12.3L12 15.5l3.2-3.2"></path><path class="r-dlr-t" d="M8 12.4l2.8 2.8 5.2-5.6" pathLength="20"></path></svg>CSV<span class="r-btn-n" id="rows-text">0 rows</span></button>
+      </div>
+      <div class="r-lanes" id="lanes">
+        <div id="lane-list"></div>
+        <div class="r-lane is-short" id="lane-z">
+          <span class="r-lane-n">Detector, highest z of the three<span class="r-lane-s" id="z-th-l">alarm above 3.5</span></span>
+          <div class="r-plot">
+            <div class="r-spans"></div>
+            <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="r-d-zf"></path><path class="r-d-th"></path><path class="r-d-z"></path></svg>
+            <div class="r-hov" hidden><span class="r-hd"></span><span class="r-tip"><span class="r-tip-v"></span><span class="r-tip-g"></span></span></div>
+          </div>
+          <span class="r-yl is-th" id="z-th-y">3.5</span>
+        </div>
+        <div class="r-lane is-ev" id="lane-ev">
+          <span class="r-lane-n">Events</span>
+          <div class="r-plot"><div class="r-evs"></div><span class="r-xchip" id="d-xchip" hidden></span></div>
+        </div>
+        <div class="r-xwrap" aria-hidden="true"><span class="r-xhair" id="d-xhair" hidden></span></div>
+      </div>
+      <div class="r-xax" id="xax" aria-hidden="true"></div>
+    </section>
+    <div class="r-dside">
+      <section class="r-panel" aria-labelledby="log-h">
+        <div class="r-log-h"><h2 class="r-log-n" id="log-h">Events</h2><span class="r-log-c" id="log-c"></span></div>
+        <div class="r-filters" role="group" aria-label="Show">
+          <button type="button" class="r-fchip is-on" data-logf="all" aria-pressed="true">All</button>
+          <button type="button" class="r-fchip" data-logf="alarm" aria-pressed="false">Alarms</button>
+          <button type="button" class="r-fchip" data-logf="cmd" aria-pressed="false">Commands</button>
+          <button type="button" class="r-fchip" data-logf="dose" aria-pressed="false">Doses</button>
+        </div>
+        <ul class="r-log" id="log"></ul>
+        <p class="r-none" id="log-none">Nothing yet</p>
+      </section>
+      <section class="r-panel" aria-labelledby="sig-h">
+        <div class="r-log-h"><h2 class="r-log-n" id="sig-h">Signals now</h2></div>
+        <div class="r-sig" id="signals"></div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<section class="r-page" id="view-present" aria-label="Present" hidden>
+  <div class="r-pr-top" id="bigs"></div>
+  <section class="r-scheme" id="scheme" aria-label="The rig">
+    <svg viewBox="0 0 640 430" aria-hidden="true">
+      <rect class="s-dark" x="282" y="22" width="76" height="52" rx="6"></rect>
+      <rect class="s-metal" x="316" y="74" width="8" height="270"></rect>
+      <path class="s-glass" d="M190 96 L190 368 Q190 396 218 396 L422 396 Q450 396 450 368 L450 96"></path>
+      <path class="s-liq" id="s-liq" d="M193 160 L193 366 Q193 393 218 393 L422 393 Q447 393 447 366 L447 160 Z"></path>
+      <path class="s-surf" d="M193 160 L447 160 L447 168 L193 168 Z"></path>
+      <path class="s-coil" id="s-coil" d="M222 110 L222 250 L236 262 L222 274 L236 286 L222 298 L236 310 L222 322 L236 334"></path>
+      <g id="s-spin"><path class="s-blade" d="M282 340 C 300 330 318 332 320 340 C 322 348 340 350 358 340 C 340 352 322 352 320 344 C 318 352 300 352 282 340 Z"></path></g>
+      <rect class="s-metal" x="252" y="100" width="5" height="210" rx="2"></rect>
+      <circle class="s-dark" cx="254.5" cy="314" r="6"></circle>
+      <rect class="s-metal" x="392" y="100" width="12" height="190" rx="6"></rect>
+      <circle class="s-metal" cx="398" cy="296" r="11"></circle>
+      <path class="s-line" d="M520 170 L520 78 L420 78 L420 120"></path>
+      <path class="s-line" d="M580 170 L580 62 L432 62 L432 120"></path>
+      <rect class="s-dark" x="498" y="170" width="44" height="58" rx="8"></rect>
+      <rect class="s-dark" x="558" y="170" width="44" height="58" rx="8"></rect>
+      <circle class="s-drop" id="s-drop-acid" cx="420" cy="128" r="4"></circle>
+      <circle class="s-drop is-base" id="s-drop-base" cx="432" cy="128" r="4"></circle>
+      <rect class="s-glass" x="500" y="262" width="40" height="70" rx="6"></rect>
+      <rect class="s-glass" x="560" y="262" width="40" height="70" rx="6"></rect>
+      <text class="s-cap" x="520" y="352" text-anchor="middle">Acid</text>
+      <text class="s-cap" x="580" y="352" text-anchor="middle">Base</text>
+      <text class="s-cap" x="229" y="412" text-anchor="middle">Heater</text>
+      <text class="s-cap" x="320" y="412" text-anchor="middle">Stirrer</text>
+      <text class="s-cap" x="398" y="412" text-anchor="middle">pH probe</text>
+    </svg>
+  </section>
+</section>
+
+<section class="r-page" id="view-settings" aria-labelledby="h-settings" hidden>
+  <div class="r-ph">
+    <h1 class="r-h1" id="h-settings">Settings</h1>
+    <div class="r-ph-r">
+      <a class="r-btn" id="mock-link" href="/mock" target="_blank" rel="noopener"><span id="mock-link-t">Open mock data</span><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16L16 8M9 8h7v7"></path></svg></a>
+      <button type="button" class="r-btn" data-view="cal">Calibrate sensors<svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button>
+    </div>
+  </div>
+  <div class="r-sgrid">
+    <div class="r-sets" id="set-groups"></div>
+    <aside class="r-sside">
+      <section class="r-panel r-pad" aria-labelledby="set-share-h">
+        <h2 class="r-h2" id="set-share-h">Shared with everyone</h2>
+        <p class="r-note">Changes are saved on the laptop running the dashboard and apply straight away to every open page, including the mock link.</p>
+        <dl class="r-rows"><div class="r-row"><dt>Last changed</dt><dd id="set-updated">never</dd></div></dl>
+        <p class="r-err" id="set-err" role="alert" hidden></p>
+        <button type="button" class="r-btn" id="set-reset">Reset to defaults</button>
+      </section>
+      <section class="r-panel r-pad" aria-labelledby="set-fw-h">
+        <h2 class="r-h2" id="set-fw-h">Set on the Nano instead</h2>
+        <p class="r-note">Target limits, the heater cutoff, pins and sensor calibration live in the firmware (<code>firmware/bioreactor_main</code>), so no web page can change them.</p>
+      </section>
+    </aside>
+  </div>
+</section>
+
+<section class="r-page" id="view-cal" aria-labelledby="h-cal" hidden>
+  <div class="r-ph">
+    <h1 class="r-h1" id="h-cal">Calibrate sensors</h1>
+    <div class="r-ph-r"><button type="button" class="r-btn" data-view="settings">Back to settings</button></div>
+  </div>
+  <p class="r-lede">Hold a reference next to a sensor, wait until its reading is steady, then add a point. Paste the result over the matching lines in <code>firmware/bioreactor_main/calibration.h</code> and upload to the Nano. The numbers start from that file on this laptop, so it must be the one the Nano was flashed with.</p>
+  <div class="r-cgrid">
+    <section class="r-panel r-pad r-cal" aria-labelledby="cal-temp-h">
+      <h2 class="r-h2" id="cal-temp-h">Temperature</h2>
+      <dl class="r-rows">
+        <div class="r-row"><dt>Sensor voltage</dt><dd id="cal-temp-mv">--</dd></div>
+        <div class="r-row"><dt>Thermistor</dt><dd id="cal-temp-ohm">--</dd></div>
+        <div class="r-row"><dt>Dashboard reads</dt><dd id="cal-temp-read">--</dd></div>
+      </dl>
+      <p class="r-note">Put the probe and a thermometer side by side in stirred water. Holding the probe in your hand should make the voltage fall.</p>
+      <form class="r-stepper" id="cal-temp-form" novalidate>
+        <input class="r-field" id="cal-temp-in" type="number" step="0.1" inputmode="decimal" placeholder="°C" aria-label="Thermometer reading, °C">
+        <button type="submit" class="r-btn">Add point</button>
+      </form>
+      <ul class="r-cpoints" id="cal-temp-points"></ul>
+      <p class="r-err" id="cal-temp-err" role="alert" hidden></p>
+      <div class="r-cout"><pre class="r-code" id="cal-temp-code" hidden></pre><button type="button" class="r-btn" data-copy="temp" hidden>Copy lines</button></div>
+      <p class="r-note" id="cal-temp-note"></p>
+    </section>
+    <section class="r-panel r-pad r-cal" aria-labelledby="cal-ph-h">
+      <h2 class="r-h2" id="cal-ph-h">pH</h2>
+      <dl class="r-rows">
+        <div class="r-row"><dt>Probe voltage</dt><dd id="cal-ph-mv">--</dd></div>
+        <div class="r-row"><dt>Dashboard reads</dt><dd id="cal-ph-read">--</dd></div>
+      </dl>
+      <p class="r-note">Rinse the probe, put it in each buffer in turn, and record once the voltage stops drifting (about a minute). After use, put the probe back in its storage bottle.</p>
+      <div class="r-cbuf">
+        <button type="button" class="r-btn" data-cal-ph="4">Record pH 4</button>
+        <button type="button" class="r-btn" data-cal-ph="7">Record pH 7</button>
+        <button type="button" class="r-btn" data-cal-ph="10">Record pH 10</button>
+      </div>
+      <ul class="r-cpoints" id="cal-ph-points"></ul>
+      <p class="r-err" id="cal-ph-err" role="alert" hidden></p>
+      <div class="r-cout"><pre class="r-code" id="cal-ph-code" hidden></pre><button type="button" class="r-btn" data-copy="ph" hidden>Copy lines</button></div>
+      <p class="r-note" id="cal-ph-note"></p>
+    </section>
+    <section class="r-panel r-pad r-cal" aria-labelledby="cal-rpm-h">
+      <h2 class="r-h2" id="cal-rpm-h">Stirring speed</h2>
+      <dl class="r-rows">
+        <div class="r-row"><dt>Dashboard reads</dt><dd id="cal-rpm-read">--</dd></div>
+        <div class="r-row"><dt>Pulses per turn</dt><dd id="cal-rpm-ppr">--</dd></div>
+      </dl>
+      <p class="r-note">Hold a steady speed and measure it with a tachometer, or count turns of a marked shaft for 30 s and double it.</p>
+      <form class="r-stepper" id="cal-rpm-form" novalidate>
+        <input class="r-field" id="cal-rpm-in" type="number" step="1" inputmode="decimal" placeholder="rpm" aria-label="Measured speed, rpm">
+        <button type="submit" class="r-btn">Add point</button>
+      </form>
+      <ul class="r-cpoints" id="cal-rpm-points"></ul>
+      <p class="r-err" id="cal-rpm-err" role="alert" hidden></p>
+      <div class="r-cout"><pre class="r-code" id="cal-rpm-code" hidden></pre><button type="button" class="r-btn" data-copy="rpm" hidden>Copy lines</button></div>
+      <p class="r-note" id="cal-rpm-note"></p>
+    </section>
+  </div>
+</section>
+
+</main>
+
+<button type="button" class="r-scrim" id="drawer-scrim" aria-label="Close alerts" hidden></button>
+<aside class="r-drawer" id="drawer" role="dialog" aria-label="Alerts" hidden>
+  <div class="r-log-h"><h2 class="r-log-n">Alerts</h2><button type="button" class="r-btn is-quiet" id="drawer-close">Close</button></div>
+  <ul class="r-al" id="alerts"></ul>
+  <p class="r-none" id="alerts-none">No alerts yet</p>
+</aside>
+
+<div class="r-toast" id="toast" role="status" aria-live="polite" hidden>
+  <span class="r-tic" id="toast-ic" aria-hidden="true"></span>
+  <div style="min-width: 0"><div class="r-tm" id="toast-msg"></div><div class="r-ts" id="toast-sub"></div></div>
+  <button type="button" class="r-btn is-quiet" id="toast-close" aria-label="Dismiss"><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  <span class="r-tbar" id="toast-bar" hidden></span>
+</div>
+
+<p class="sr-only" id="operation-state" aria-live="polite"></p>
+<p class="sr-only" id="form-msg" aria-live="polite"></p>
+
+</div>
+</body>
+</html>

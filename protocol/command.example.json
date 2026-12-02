@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "ui_example_001",
+  "boot_id": "1234abcd",
+  "expires_uptime_ms": 63000,
+  "action": "setpoints",
+  "values": {
+    "temp": 31.5,
+    "ph": 5.0
+  }
+}

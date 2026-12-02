@@ -1,0 +1,44 @@
+{
+  "v": 1,
+  "type": "telemetry",
+  "device_id": "group31-nano",
+  "boot_id": "1234abcd",
+  "seq": 42,
+  "uptime_ms": 58000,
+  "temp": 29.8,
+  "ph": 5.05,
+  "rpm": 998.0,
+  "sp_temp": 30.0,
+  "sp_ph": 5.0,
+  "sp_rpm": 1000.0,
+  "heater": 0.2,
+  "motor": 0.48,
+  "acid": 0,
+  "base": 0,
+  "acid_ms": 1500,
+  "base_ms": 0,
+  "valid": {
+    "temp": true,
+    "ph": true,
+    "rpm": true
+  },
+  "run": {
+    "heat": true,
+    "ph": true,
+    "stir": true
+  },
+  "mixing": true,
+  "stir_mode": "pi",
+  "simulation": false,
+  "configured": {
+    "heat": true,
+    "ph": true,
+    "stir": true
+  },
+  "faults": {
+    "heating": [],
+    "ph": [],
+    "stirring": [],
+    "system": []
+  }
+}

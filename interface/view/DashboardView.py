@@ -1,3 +1,4 @@
-#displays readings, plots, connection status and setpoint controls.
-from .model import BioreactorModel
-from .controller import DashboardController
+"""The browser view lives in interface/web; no duplicate Python GUI is needed."""
+from pathlib import Path
+
+WEB_ROOT = Path(__file__).resolve().parents[1] / 'web'

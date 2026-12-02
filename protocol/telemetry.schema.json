@@ -1,0 +1,358 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Group 31 telemetry v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "type": {
+      "const": "telemetry"
+    },
+    "device_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48
+    },
+    "boot_id": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{8}$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "uptime_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "temp": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "ph": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "rpm": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "sp_temp": {
+      "type": "number",
+      "minimum": 25,
+      "maximum": 32.5
+    },
+    "sp_ph": {
+      "type": "number",
+      "minimum": 3,
+      "maximum": 7
+    },
+    "sp_rpm": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 500,
+      "maximum": 1500
+    },
+    "heater": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "motor": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "acid": {
+      "type": "integer",
+      "enum": [
+        0,
+        1
+      ]
+    },
+    "base": {
+      "type": "integer",
+      "enum": [
+        0,
+        1
+      ]
+    },
+    "acid_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "base_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "valid": {
+      "type": "object",
+      "properties": {
+        "temp": {
+          "type": "boolean"
+        },
+        "ph": {
+          "type": "boolean"
+        },
+        "rpm": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "temp",
+        "ph",
+        "rpm"
+      ],
+      "additionalProperties": false
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "heat": {
+          "type": "boolean"
+        },
+        "ph": {
+          "type": "boolean"
+        },
+        "stir": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "heat",
+        "ph",
+        "stir"
+      ],
+      "additionalProperties": false
+    },
+    "mixing": {
+      "type": "boolean"
+    },
+    "stir_mode": {
+      "enum": [
+        "pwm",
+        "pi"
+      ]
+    },
+    "simulation": {
+      "type": "boolean"
+    },
+    "configured": {
+      "type": "object",
+      "properties": {
+        "heat": {
+          "type": "boolean"
+        },
+        "ph": {
+          "type": "boolean"
+        },
+        "stir": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "heat",
+        "ph",
+        "stir"
+      ],
+      "additionalProperties": false
+    },
+    "faults": {
+      "type": "object",
+      "properties": {
+        "heating": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "uniqueItems": true
+        },
+        "ph": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "uniqueItems": true
+        },
+        "stirring": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "uniqueItems": true
+        },
+        "system": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "heating",
+        "ph",
+        "stirring",
+        "system"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "v",
+    "type",
+    "device_id",
+    "boot_id",
+    "seq",
+    "uptime_ms",
+    "temp",
+    "ph",
+    "rpm",
+    "sp_temp",
+    "sp_ph",
+    "sp_rpm",
+    "heater",
+    "motor",
+    "acid",
+    "base",
+    "acid_ms",
+    "base_ms",
+    "valid",
+    "run",
+    "mixing",
+    "stir_mode",
+    "simulation",
+    "configured",
+    "faults"
+  ],
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "valid": {
+            "properties": {
+              "temp": {
+                "const": false
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "temp": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "temp": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "valid": {
+            "properties": {
+              "ph": {
+                "const": false
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ph": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "ph": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "valid": {
+            "properties": {
+              "rpm": {
+                "const": false
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "rpm": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "rpm": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stir_mode": {
+            "const": "pwm"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sp_rpm": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "sp_rpm": {
+            "type": "number",
+            "minimum": 500,
+            "maximum": 1500
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Group 31 command v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "type": {
+      "const": "command"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,48}$"
+    },
+    "boot_id": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{8}$"
+    },
+    "expires_uptime_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "action": {
+      "enum": [
+        "setpoints",
+        "stir_pwm",
+        "start",
+        "idle",
+        "reset_faults"
+      ]
+    },
+    "target": {
+      "enum": [
+        "all",
+        "heat",
+        "ph",
+        "stir"
+      ]
+    },
+    "values": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "v",
+    "type",
+    "id",
+    "boot_id",
+    "expires_uptime_ms",
+    "action"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "setpoints"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "values": {
+            "type": "object",
+            "properties": {
+              "temp": {
+                "type": "number",
+                "minimum": 25,
+                "maximum": 32.5
+              },
+              "ph": {
+                "type": "number",
+                "minimum": 3,
+                "maximum": 7
+              },
+              "rpm": {
+                "type": "number",
+                "minimum": 500,
+                "maximum": 1500
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "minProperties": 1
+          }
+        },
+        "not": {
+          "required": [
+            "target"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "stir_pwm"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "values": {
+            "type": "object",
+            "properties": {
+              "motor": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "motor"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "not": {
+          "required": [
+            "target"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "enum": [
+              "start",
+              "idle",
+              "reset_faults"
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "values"
+          ]
+        }
+      }
+    }
+  ]
+}

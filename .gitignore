@@ -1,1 +1,15 @@
 .env
+
+# Wi-Fi/eduroam credentials for the ESP32 sketches
+secrets.h
+secrets.n.h
+
+# Local development and runtime files
+__pycache__/
+*.py[cod]
+.venv/
+build/
+
+# Dashboard settings saved from the web page (each laptop keeps its own)
+interface/settings.json
+interface/.settings-*.json
