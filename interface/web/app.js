@@ -1203,23 +1203,28 @@ function checkMqtt(host, port, root) {
 }
 function sendSource(body) {
   if (S.client?.readyState !== WebSocket.OPEN) { S.connErr = 'Not connected to the dashboard service on this laptop. Is py main.py still running?'; schedule(); return; }
-  S.client.send(JSON.stringify({ kind: 'source', ...body }));
+  // Marked first: the in-browser service answers before send() even returns.
   S.connPending = true; S.connErr = '';
+  S.client.send(JSON.stringify({ kind: 'source', ...body }));
   schedule();
 }
 function chooseSource(src) {
   const sv = S.service;
-  if (!sv || sv.mode === 'mock' || (sv.hosted && src === 'live')) return;
+  if (!sv || sv.mode === 'mock') return;
   S.srcView = src; S.connErr = ''; S.connErrField = null;
   if (src === 'demo' && sv.mode === 'live') sendSource({ source: 'demo' });
-  if (src === 'live' && sv.mode !== 'live') requestAnimationFrame(() => $('mq-host').focus());
+  if (src === 'live' && sv.mode !== 'live') requestAnimationFrame(() => $(sv.hosted ? 'mq-url' : 'mq-host').focus());
   schedule();
 }
 function submitMqtt() {
-  const res = checkMqtt($('mq-host').value, $('mq-port').value, $('mq-root-in').value);
+  // On the website this page connects to the broker itself, over a WebSocket address; on the laptop the service does,
+  // over host and port.
+  const hosted = !!(S.service && S.service.hosted);
+  const res = hosted ? window.checkBrokerUrl($('mq-url').value, $('mq-root-in').value) : checkMqtt($('mq-host').value, $('mq-port').value, $('mq-root-in').value);
   S.connErrField = res.error ? res.field : null;
   if (res.error) { S.connErr = res.error; schedule(); return; }
-  sendSource({ source: 'live', host: res.host, port: res.port, topic_root: res.root });
+  if (hosted) sendSource({ source: 'live', url: res.url, topic_root: res.root, username: $('mq-user').value.trim(), password: $('mq-pass').value });
+  else sendSource({ source: 'live', host: res.host, port: res.port, topic_root: res.root });
 }
 // The service switched source (from this page or another): start this page afresh so nothing from the other source
 // looks like current data or answers a command.
@@ -1244,28 +1249,34 @@ function renderConnection() {
   document.querySelectorAll('[data-source]').forEach(b => {
     const on = b.dataset.source === view;
     b.classList.toggle('is-on', on); b.setAttribute('aria-checked', String(on));
-    b.disabled = !sv || mock || (hosted && b.dataset.source === 'live');
+    b.disabled = !sv || mock;
   });
   const clears = " Switching clears this page's charts, events and CSV log, so download the CSV first if you need it. It switches every open page on this laptop.";
   $('src-note').textContent = !sv ? 'Connecting to the dashboard service.'
-    : hosted ? 'This online copy runs a simulated rig in your browser and cannot reach the real one. On the laptop at the rig, run py main.py and choose Real rig here.'
+    : hosted && view === 'live' && mode !== 'live' ? "Enter the broker's secure WebSocket address and the topic root, then Connect. This page then reads the rig and sends commands through that broker itself. The broker must accept WebSocket connections, and anyone with this address and topic root can do the same, so keep them to the team."
+    : hosted && view === 'live' ? 'Connected from this browser through the broker below: readings come in and commands go out directly, and a command counts only once the Nano answers. The address and topic root are remembered in this browser; a password never is.'
+    : hosted ? 'Showing a simulated rig in your browser: nothing here reaches the real one. Choose Real rig (MQTT) to connect this page to the broker.'
     : mock ? 'This is the separate simulated rig at /mock. The main dashboard, without /mock, can show the real rig.'
     : view === 'live' && mode !== 'live' ? 'Check the broker below, then press Connect.' + clears
     : view === 'live' ? 'Showing the real rig through the MQTT broker below. To use another broker or topic root, change it and press Reconnect.'
     : 'Showing a simulated rig: nothing here reaches the real one.' + clears;
-  const formOn = view === 'live' && !hosted && !mock && !!sv;
+  const formOn = view === 'live' && !mock && !!sv;
   $('mq-form').hidden = !formOn;
+  for (const id of ['mq-url-row', 'mq-user-row', 'mq-pass-row']) $(id).hidden = !hosted;
+  for (const id of ['mq-host-row', 'mq-port-row', 'mq-defaults']) $(id).hidden = hosted;
   if (formOn && !S.mqDirty && sv.broker) {
-    for (const [id, v] of [['mq-host', sv.broker.host], ['mq-port', String(sv.broker.port)], ['mq-root-in', sv.topic_root]]) if (document.activeElement !== $(id)) $(id).value = v;
+    const fill = hosted ? [['mq-url', sv.broker.url || ''], ['mq-user', sv.broker.username || ''], ['mq-root-in', sv.topic_root]]
+      : [['mq-host', sv.broker.host], ['mq-port', String(sv.broker.port)], ['mq-root-in', sv.topic_root]];
+    for (const [id, v] of fill) if (document.activeElement !== $(id)) $(id).value = v;
   }
   $('mq-save').textContent = S.connPending ? 'Connecting…' : mode === 'live' ? 'Reconnect' : 'Connect to the real rig';
   $('mq-save').disabled = !!S.connPending;
   $('mq-err').hidden = !S.connErr; $('mq-err').textContent = S.connErr || '';
-  for (const [id, f] of [['mq-host', 'host'], ['mq-port', 'port'], ['mq-root-in', 'root']]) {
+  for (const [id, f] of [['mq-url', 'url'], ['mq-host', 'host'], ['mq-port', 'port'], ['mq-root-in', 'root']]) {
     const bad = S.connErrField === f;
     $(id).classList.toggle('is-invalid', bad); $(id).setAttribute('aria-invalid', String(bad));
   }
-  const m = sv && sv.mqtt, b = sv && sv.broker, where = b ? b.host + ':' + b.port : '';
+  const m = sv && sv.mqtt, b = sv && sv.broker, where = b ? (b.url || b.host + ':' + b.port) : '';
   const mq = $('mq-conn');
   mq.textContent = !sv ? '--' : mode !== 'live' ? 'Not used (simulated rig)'
     : !m ? (sv.broker_connected ? 'Connected to ' + where : 'Not connected')
@@ -1277,8 +1288,8 @@ function renderConnection() {
   const s = lastSample();
   const learning = KEYS.filter(k => s && s.det && s.det[k] && s.det[k].state === 'learning').map(k => k === 'ph' ? 'pH' : SPEC[k].name.toLowerCase());
   $('link-detector').textContent = !sv ? '--' : (sv.detector || 'running') + (learning.length ? '; relearning ' + learning.join(', ') : '');
-  $('conn').textContent = hosted ? 'Runs in this browser' : wsOpen ? '127.0.0.1:' + localWsPort + ', connected' : 'Not connected; retrying';
-  $('mq-topics-box').hidden = !sv || hosted || mock;
+  $('conn').textContent = hosted ? (mode === 'live' ? 'Straight to the broker from this browser' : 'Runs in this browser') : wsOpen ? '127.0.0.1:' + localWsPort + ', connected' : 'Not connected; retrying';
+  $('mq-topics-box').hidden = !sv || mock;
   const html = (sv && sv.topics ? Object.entries(sv.topics) : []).map(([n, t]) => `<div class="r-row"><dt>${esc(n)}</dt><dd>${esc(t).replace(/\//g, '/<wbr>')}</dd></div>`).join('');
   if ($('mq-topics').innerHTML !== html) $('mq-topics').innerHTML = html;
   // Faults to try exist only on a simulated rig.
@@ -1603,7 +1614,7 @@ function start() {
   $('status-btn').addEventListener('click', () => openLayer('conn'));
   $('conn-close').addEventListener('click', closeLayer);
   $('mq-form').addEventListener('submit', e => { e.preventDefault(); submitMqtt(); });
-  for (const id of ['mq-host', 'mq-port', 'mq-root-in']) $(id).addEventListener('input', () => { S.mqDirty = true; S.connErr = ''; S.connErrField = null; schedule(); });
+  for (const id of ['mq-url', 'mq-host', 'mq-port', 'mq-root-in', 'mq-user', 'mq-pass']) $(id).addEventListener('input', () => { S.mqDirty = true; S.connErr = ''; S.connErrField = null; schedule(); });
   $('mq-defaults').addEventListener('click', () => {
     $('mq-host').value = MQ_DEFAULT.host; $('mq-port').value = MQ_DEFAULT.port; $('mq-root-in').value = MQ_DEFAULT.root;
     S.mqDirty = true; S.connErr = ''; S.connErrField = null; schedule();

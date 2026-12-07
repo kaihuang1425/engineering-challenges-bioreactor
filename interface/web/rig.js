@@ -1,8 +1,9 @@
-/* Simulated rig that runs inside the browser, for the hosted demo (a copy of this page on a website, or opened
-   straight from the folder). There is no laptop service or board there, so this file stands in for both: it speaks
-   the same messages as interface/mqtt_bridge.py and copies its simulator (interface/simulator.py) and advisory fault
-   detector (interface/fault_detector.py). When the page comes from `python main.py`, app.js uses the real WebSocket
-   instead and this file does nothing. Nothing here can reach real hardware. */
+/* What lets this page work without the laptop service: on a website, or opened straight from the folder. It speaks
+   the same messages as interface/mqtt_bridge.py, so app.js cannot tell the difference, and does one of two things:
+   - a simulated rig: copies of interface/simulator.py and the fault detector (interface/fault_detector.py);
+   - the real rig: connects this page itself to an MQTT broker that accepts WebSocket connections, reads the Nano's
+     telemetry and sends commands, with the laptop service's checks (a command counts only when the Nano answers).
+   When the page comes from `python main.py`, app.js uses the laptop service instead and this file does nothing. */
 'use strict';
 (function () {
   const UINT32 = 0xffffffff;
@@ -293,35 +294,251 @@
   const INTEGER = new Set(['chart_window_s', 'tol_rpm', 'step_rpm', 'det_sustain_s', 'det_window', 'det_warmup']);
   const defaults = () => Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f[0]]));
 
-  // ---------- the stand-in for the WebSocket to the laptop service ----------
-  class BrowserRig {
-    constructor() {
-      this.readyState = 0; // CONNECTING, as a WebSocket starts
-      this.plant = new Plant(); this.detector = new Detector();
-      this.settings = defaults(); this.updated = null;
-      this.pending = new Map(); this.lastSample = null; this.n = 0;
-      setTimeout(() => {
-        this.readyState = 1; // OPEN
-        if (this.onopen) this.onopen({});
-        this.emit(this.status());
-        this.emit(this.settingsMessage());
-        this.emit({ kind: 'calibration', values: { ...CAL }, file: 'calibration.h (built into this demo)' });
-        this.timer = setInterval(() => this.tick(), 250);
-      }, 60);
+  // ---------- MQTT over WebSocket: how this page talks to a broker itself ----------
+  // A browser cannot open plain MQTT (TCP port 1883), only WebSockets, so the broker must offer MQTT over WebSockets:
+  // wss:// from an https page. This is MQTT 3.1.1 with only what the dashboard needs: connect, subscribe, publish at
+  // QoS 0 or 1, and keep-alive.
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const mqttString = s => { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
+  function mqttPacket(type, flags, body) {
+    const len = [];
+    let n = body.length;
+    do { let byte = n % 128; n = Math.floor(n / 128); if (n > 0) byte |= 128; len.push(byte); } while (n > 0);
+    return new Uint8Array([(type << 4) | flags, ...len, ...body]);
+  }
+  const CONNACK_TEXT = {
+    1: 'The broker does not accept MQTT 3.1.1.', 2: 'The broker refused this client.', 3: 'The broker is unavailable right now.',
+    4: 'Wrong username or password.', 5: 'Not authorised: this broker needs a username and password allowed to use these topics.',
+  };
+  class MqttWs {
+    constructor(url, opts, on) {
+      this.on = on; this.buf = new Uint8Array(0); this.nextId = 0; this.opened = false; this.keepalive = 30;
+      try { this.ws = new WebSocket(url, ['mqtt']); } catch (e) { setTimeout(() => this.on.close('That address could not be opened: ' + e.message), 0); return; }
+      this.ws.binaryType = 'arraybuffer';
+      this.ws.onopen = () => {
+        this.opened = true;
+        let flags = 0x02; // clean session
+        const payload = mqttString(opts.clientId);
+        if (opts.username) { flags |= 0x80; payload.push(...mqttString(opts.username)); if (opts.password) { flags |= 0x40; payload.push(...mqttString(opts.password)); } }
+        this.send(mqttPacket(1, 0, [...mqttString('MQTT'), 4, flags, this.keepalive >> 8, this.keepalive & 255, ...payload]));
+      };
+      this.ws.onmessage = e => this.receive(new Uint8Array(e.data));
+      this.ws.onclose = e => {
+        clearInterval(this.ping);
+        this.on.close(this.reason || (this.opened ? 'The broker closed the connection' + (e.code && e.code !== 1000 ? ' (code ' + e.code + ').' : '.')
+          : 'Could not reach that address. Check it starts wss://, the host and port, and that this broker accepts WebSocket connections.'), this.refused || 0);
+      };
     }
-    emit(event) { if (this.readyState === 1 && this.onmessage) this.onmessage({ data: JSON.stringify(event) }); }
+    send(bytes) { if (this.ws && this.ws.readyState === 1) this.ws.send(bytes); }
+    receive(chunk) {
+      const joined = new Uint8Array(this.buf.length + chunk.length);
+      joined.set(this.buf); joined.set(chunk, this.buf.length); this.buf = joined;
+      for (;;) {
+        if (this.buf.length < 2) return;
+        let len = 0, mult = 1, i = 1, byte;
+        do { if (i >= this.buf.length) return; byte = this.buf[i++]; len += (byte & 127) * mult; mult *= 128; } while ((byte & 128) && i < 5);
+        if (this.buf.length < i + len) return;
+        const head = this.buf[0], body = this.buf.subarray(i, i + len);
+        this.buf = this.buf.slice(i + len);
+        this.packet(head >> 4, head & 15, body);
+      }
+    }
+    packet(type, flags, body) {
+      if (type === 2) { // CONNACK
+        if (body[1] !== 0) { this.refused = body[1]; this.reason = CONNACK_TEXT[body[1]] || 'The broker refused the connection (code ' + body[1] + ').'; this.ws.close(); return; }
+        this.ping = setInterval(() => this.send(mqttPacket(12, 0, [])), this.keepalive * 750);
+        this.on.connect();
+      } else if (type === 3) { // PUBLISH
+        const qos = (flags >> 1) & 3, tlen = (body[0] << 8) | body[1], topic = dec.decode(body.subarray(2, 2 + tlen));
+        let p = 2 + tlen;
+        if (qos > 0) { const id = [body[p], body[p + 1]]; p += 2; this.send(mqttPacket(qos === 1 ? 4 : 5, 0, id)); }
+        this.on.message(topic, dec.decode(body.subarray(p)), !!(flags & 1));
+      } else if (type === 6) this.send(mqttPacket(7, 0, [body[0], body[1]])); // QoS 2 release, completed
+      else if (type === 9 && [...body.subarray(2)].includes(0x80)) this.on.warn('The broker refused a subscription. Check the topic root and that your login may read it.');
+    }
+    subscribe(topics) {
+      const id = this.id(), body = [id >> 8, id & 255];
+      for (const t of topics) body.push(...mqttString(t), 1);
+      this.send(mqttPacket(8, 2, body));
+    }
+    publish(topic, text) {
+      const id = this.id(), body = [...mqttString(topic), id >> 8, id & 255, ...enc.encode(text)];
+      this.send(mqttPacket(3, 2, body)); // QoS 1, as the laptop service publishes commands
+    }
+    id() { this.nextId = this.nextId % 65535 + 1; return this.nextId; }
+    end() {
+      clearInterval(this.ping);
+      this.on = { connect() {}, message() {}, close() {}, warn() {} };
+      try { this.send(mqttPacket(14, 0, [])); this.ws.close(); } catch (_) { /* already gone */ }
+    }
+  }
+
+  // The same rules the laptop service uses (interface/settings.py), for a WebSocket address instead of host and port.
+  const ROOT_RE = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
+  function checkBrokerUrl(url, root) {
+    url = String(url == null ? '' : url).trim(); root = String(root == null ? '' : root).trim().replace(/^\/+|\/+$/g, '');
+    if (!url) return { field: 'url', error: "Enter the broker's WebSocket address, for example wss://broker.example.com:8884/mqtt." };
+    let u;
+    try { u = new URL(url); } catch (_) { return { field: 'url', error: 'That is not a web address. It looks like wss://host:port/path.' }; }
+    if (u.protocol !== 'wss:' && u.protocol !== 'ws:') return { field: 'url', error: 'Use the WebSocket address, starting wss://. A browser cannot open mqtt:// or tcp:// connections.' };
+    if (u.username || u.password) return { field: 'url', error: 'Leave the username and password out of the address and put them in their own boxes below, so the password is never saved.' };
+    if (u.protocol === 'ws:' && location.protocol === 'https:' && !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(u.hostname)) return { field: 'url', error: 'This page is served over https, so the browser only allows a secure wss:// address.' };
+    if (!root || root.length > 100 || !ROOT_RE.test(root)) return { field: 'root', error: 'The topic root is letters, digits, - and _ in parts separated by /, with no spaces, + or #. For example group31/bioreactor.' };
+    return { url: u.href, root };
+  }
+  window.checkBrokerUrl = checkBrokerUrl;
+
+  // ---------- the real rig through a broker, straight from this page ----------
+  // Does in the browser what the laptop service does: checks each telemetry packet, keeps order within a Nano boot,
+  // sends each command with the Nano's boot and a 5 s deadline, and counts it only when the Nano's answer matches.
+  const BOOT_RE = /^[0-9a-fA-F]{8}$/;
+  const u32 = v => Number.isInteger(v) && v >= 0 && v <= UINT32;
+  const newer = (a, b) => { const d = (a - b) >>> 0; return d > 0 && d < 0x80000000; };
+  function telemetryProblem(d) {
+    if (!d || d.v !== 1 || d.type !== 'telemetry') return 'not v1 telemetry';
+    if (d.device_id !== 'group31-nano') return 'unknown device';
+    if (typeof d.boot_id !== 'string' || !BOOT_RE.test(d.boot_id) || !u32(d.seq) || !u32(d.uptime_ms)) return 'bad boot, sequence or uptime';
+    for (const g of ['valid', 'run', 'configured', 'faults']) if (!d[g] || typeof d[g] !== 'object') return 'missing ' + g;
+    for (const k of ['temp', 'ph', 'rpm']) if (d.valid[k] === true ? typeof d[k] !== 'number' : d[k] !== null) return 'reading and validity disagree for ' + k;
+    return '';
+  }
+  function checkCommand(semantic, stirMode) {
+    if (!semantic || typeof semantic !== 'object') throw new Error('Expected a semantic command');
+    const action = semantic.action;
+    if (!['setpoints', 'start', 'idle', 'reset_faults', 'stir_pwm'].includes(action)) throw new Error('Unknown action');
+    if (action === 'setpoints') {
+      const values = semantic.values || {};
+      if (!Object.keys(values).length) throw new Error('Missing values');
+      for (const [k, v] of Object.entries(values)) if (!RANGES[k] || typeof v !== 'number' || v < RANGES[k][0] || v > RANGES[k][1]) throw new Error('Invalid setpoint: ' + k);
+      if ('rpm' in values && stirMode !== 'pi') throw new Error('RPM setpoint unavailable in PWM mode');
+    } else if (action === 'stir_pwm') {
+      if (stirMode !== 'pwm') throw new Error('Manual PWM unavailable in PI mode');
+    } else if (!['all', 'heat', 'ph', 'stir'].includes(semantic.target || 'all')) throw new Error('Invalid target or values');
+  }
+  const randomHex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
+  class BridgeEngine {
+    constructor(svc, cfg) {
+      this.svc = svc; this.cfg = cfg;
+      this.detector = new Detector(); this.detector.configure(svc.settings);
+      this.topics = Object.fromEntries(['telemetry', 'setpoints/set', 'command', 'ack', 'status', 'alerts'].map(t => [t, cfg.root + '/' + t]));
+      this.state = 'connecting'; this.detail = ''; this.gateway = 'unknown'; this.error = null;
+      this.latest = null; this.lastAt = null; this.pending = new Map(); this.rejected = 0; this.seenBoots = [];
+      this.connect();
+      this.timer = setInterval(() => this.tick(), 500);
+    }
+    connect() {
+      this.client = new MqttWs(this.cfg.url, { clientId: 'group31_web_' + randomHex(4), username: this.cfg.username, password: this.cfg.password }, {
+        connect: () => {
+          this.state = 'connected'; this.detail = '';
+          this.client.subscribe([this.topics.telemetry, this.topics.ack, this.topics.status]);
+          this.svc.emit(this.status());
+        },
+        message: (topic, text, retained) => this.message(topic, text, retained),
+        warn: why => { this.detail = why; },
+        close: (why, refused) => {
+          if (this.stopped) return;
+          this.state = 'failed'; this.gateway = 'unknown';
+          // The broker answered and said no: the same login would only be refused again (and some brokers lock an
+          // account that keeps trying), so wait for the person. Only "unavailable right now" (3) is worth retrying.
+          const final = refused && refused !== 3;
+          this.detail = why + (!final ? ' Retrying.' : refused === 4 || refused === 5 ? ' Enter the username and password, then press Reconnect.' : ' Check the address, then press Reconnect.');
+          this.svc.emit(this.status());
+          if (!final) this.retryTimer = setTimeout(() => { if (!this.stopped) { this.state = 'connecting'; this.connect(); } }, 4000);
+        },
+      });
+    }
+    message(topic, text, retained) {
+      let d;
+      try { d = JSON.parse(text); } catch (_) { this.rejected += 1; return; }
+      if (topic === this.topics.telemetry) {
+        if (retained) return; // an old reading must never look like a new one
+        const bad = telemetryProblem(d);
+        if (bad) { this.rejected += 1; this.error = 'Ignored a bad packet: ' + bad; return; }
+        const old = this.latest;
+        if (old && old.boot_id === d.boot_id) { if (!newer(d.seq, old.seq)) { this.rejected += 1; return; } }
+        else if (old) {
+          if (this.seenBoots.includes(d.boot_id)) { this.rejected += 1; return; }
+          for (const id of [...this.pending.keys()]) this.finish(id, 'interrupted', 'controller_reboot', 'Controller rebooted before confirmation');
+        }
+        if (!this.seenBoots.includes(d.boot_id)) this.seenBoots = this.seenBoots.concat(d.boot_id).slice(-16);
+        this.latest = d; this.lastAt = now(); this.error = null;
+        this.svc.emit({ kind: 'mqtt', topic: this.topics.telemetry, text });
+        this.svc.alerts(this.detector.consume(d), this.topics.alerts);
+        this.svc.emit({ kind: 'detector', boot_id: d.boot_id, seq: d.seq, channels: this.detector.assessment });
+      } else if (topic === this.topics.ack) {
+        if (!retained) this.ack(d);
+      } else if (topic === this.topics.status) {
+        if (d && d.v === 1 && d.type === 'status' && d.source === 'gateway' && typeof d.online === 'boolean') this.gateway = d.online ? 'online' : 'offline';
+      }
+    }
+    fresh(seconds) { return this.lastAt !== null && now() - this.lastAt < seconds; }
+    status() {
+      return { kind: 'status', mode: 'live', hosted: true, broker_connected: this.state === 'connected', gateway: this.gateway,
+        controller_fresh: this.fresh(5), age_s: this.lastAt === null ? null : now() - this.lastAt,
+        commands_available: this.fresh(2) && this.state === 'connected' && this.gateway === 'online',
+        broker: { url: this.cfg.url, username: this.cfg.username || '' }, topic_root: this.cfg.root, mqtt: { state: this.state, detail: this.detail },
+        detector: 'running in this browser (advisory)', error: this.error, rejected_packets: this.rejected, topics: this.topics };
+    }
+    handle(request) {
+      if (request.kind === 'demo') throw new Error('The fault switches are only for the simulated rig.');
+      if (request.kind !== 'command') throw new Error('Expected a semantic command');
+      const latest = this.latest;
+      if (!this.fresh(2) || !latest) throw new Error('Fresh controller telemetry is required before sending commands');
+      if (this.state !== 'connected' || this.gateway !== 'online') throw new Error('Broker and gateway must be online before sending commands');
+      if (this.pending.size >= 32) throw new Error('Too many unconfirmed commands');
+      checkCommand(request.command, latest.stir_mode);
+      const command = { v: 1, type: 'command', id: randomHex(16), boot_id: latest.boot_id, expires_uptime_ms: (latest.uptime_ms + 5000) >>> 0, ...request.command };
+      this.pending.set(command.id, { command, at: now() });
+      this.svc.emit({ kind: 'command', state: 'pending', command, id: command.id });
+      this.client.publish(this.topics[command.action === 'setpoints' ? 'setpoints/set' : 'command'], JSON.stringify(command));
+    }
+    // Only the Nano's own matching answer confirms a command; a gateway receipt never does.
+    ack(d) {
+      if (!d || d.v !== 1 || d.type !== 'ack' || typeof d.id !== 'string') return;
+      const p = this.pending.get(d.id);
+      if (!p || d.boot_id !== p.command.boot_id || !this.latest || d.boot_id !== this.latest.boot_id) return;
+      if (d.source === 'gateway' && d.ok) return;
+      if (d.ok) {
+        const remaining = (p.command.expires_uptime_ms - d.uptime_ms) >>> 0;
+        if (!(remaining > 0 && remaining <= 5000)) return this.finish(d.id, 'unconfirmed', 'ack_time_mismatch', 'Nano acknowledgement execution time is outside this request window', d);
+        if (p.command.action === 'setpoints') {
+          const off = Object.entries(p.command.values).filter(([k, v]) => !d.applied || typeof d.applied['sp_' + k] !== 'number' || Math.abs(d.applied['sp_' + k] - v) > 1e-4).map(([k]) => k);
+          if (off.length) return this.finish(d.id, 'unconfirmed', 'ack_value_mismatch', 'Nano reported different applied values for ' + off.join(', ') + '; check telemetry', d);
+        }
+      }
+      this.finish(d.id, d.ok ? 'applied' : 'rejected', String(d.code || ''), String(d.message || ''), d);
+    }
+    finish(id, state, code, message, ack) {
+      const p = this.pending.get(id);
+      if (!p) return;
+      this.pending.delete(id);
+      const event = { kind: 'command', id, state, code, message, command: p.command };
+      if (ack) event.ack = ack;
+      this.svc.emit(event);
+    }
+    tick() {
+      const t = now();
+      for (const [id, p] of [...this.pending]) if (t - p.at > 6) this.finish(id, 'unconfirmed', 'timeout', 'No Nano acknowledgement within 6 s; check telemetry before retrying');
+      if (this.state === 'connected') this.svc.alerts(this.detector.tick(), this.topics.alerts);
+      this.svc.emit(this.status());
+    }
+    stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.retryTimer); if (this.client) this.client.end(); }
+  }
+
+  // ---------- the simulated rig in this page ----------
+  class RigEngine {
+    constructor(svc) {
+      this.svc = svc; this.plant = new Plant(); this.detector = new Detector(); this.detector.configure(svc.settings);
+      this.pending = new Map(); this.lastSample = null; this.n = 0;
+      this.timer = setInterval(() => this.tick(), 250);
+    }
     fresh(seconds) { return this.lastSample !== null && now() - this.lastSample < seconds; }
     status() {
       return { kind: 'status', mode: 'demo', hosted: true, broker_connected: true, gateway: 'online', controller_fresh: this.fresh(5),
-        broker: { host: 'engf0001.cs.ucl.ac.uk', port: 1883 }, topic_root: ROOT, mqtt: { state: 'off', detail: '' },
         age_s: this.lastSample === null ? null : now() - this.lastSample, commands_available: this.fresh(2),
+        broker: { url: this.svc.saved.url || '', username: this.svc.saved.username || '' }, topic_root: this.svc.saved.root || ROOT, mqtt: { state: 'off', detail: '' },
         detector: 'running (advisory)', error: null, rejected_packets: 0, topics: TOPICS };
     }
-    settingsMessage() {
-      return { kind: 'settings', values: { ...this.settings }, updated: this.updated, defaults: defaults(),
-        bounds: Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f.slice(1)])), ranges: RANGES };
-    }
-    alerts(list) { for (const a of list) this.emit({ kind: 'mqtt', topic: TOPICS.alerts, text: JSON.stringify(a) }); }
     tick() {
       const t = now();
       if (this.lastSample === null || t - (this.lastTick || 0) >= 1) {
@@ -329,26 +546,33 @@
         if (!this.plant.pause) {
           const data = this.plant.sample();
           this.lastSample = t;
-          this.emit({ kind: 'mqtt', topic: TOPICS.telemetry, text: JSON.stringify(data) });
-          this.alerts(this.detector.consume(data));
-          this.emit({ kind: 'detector', boot_id: data.boot_id, seq: data.seq, channels: this.detector.assessment });
+          this.svc.emit({ kind: 'mqtt', topic: TOPICS.telemetry, text: JSON.stringify(data) });
+          this.svc.alerts(this.detector.consume(data), TOPICS.alerts);
+          this.svc.emit({ kind: 'detector', boot_id: data.boot_id, seq: data.seq, channels: this.detector.assessment });
         }
       }
-      this.alerts(this.detector.tick());
+      this.svc.alerts(this.detector.tick(), TOPICS.alerts);
       // A command the simulated Nano has not answered in 6 s is marked unconfirmed, as the laptop service does.
-      for (const [id, p] of this.pending) if (t - p.at > 6) { this.pending.delete(id); this.emit({ kind: 'command', id, state: 'unconfirmed', code: 'timeout', message: 'No Nano acknowledgement in time', command: p.command }); }
-      this.emit(this.status());
+      for (const [id, p] of this.pending) if (t - p.at > 6) { this.pending.delete(id); this.svc.emit({ kind: 'command', id, state: 'unconfirmed', code: 'timeout', message: 'No Nano acknowledgement in time', command: p.command }); }
+      this.svc.emit(this.status());
     }
-    send(text) {
-      let request;
-      try { request = JSON.parse(text); } catch (_) { return; }
-      try {
-        if (request.kind === 'demo') this.demo(request.action);
-        else if (request.kind === 'settings') this.changeSettings(request);
-        else if (request.kind === 'command') this.command(request.command);
-        else if (request.kind === 'source') throw new Error('This online copy cannot reach the real rig. Run py main.py on the laptop at the rig.');
-        else throw new Error('Expected a semantic command');
-      } catch (e) { this.emit({ kind: 'error', message: e.message }); }
+    handle(request) {
+      if (request.kind === 'demo') return this.demo(request.action);
+      if (request.kind !== 'command') throw new Error('Expected a semantic command');
+      checkCommand(request.command, 'pi');
+      if (!this.fresh(2)) throw new Error('Fresh controller telemetry is required.');
+      this.n += 1;
+      const command = { v: 1, type: 'command', id: 'web-' + Date.now().toString(36) + '-' + this.n, boot_id: this.plant.bootId,
+        expires_uptime_ms: (this.plant.uptime() + 5000) >>> 0, ...request.command };
+      this.pending.set(command.id, { command, at: now() });
+      this.svc.emit({ kind: 'command', state: 'pending', command, id: command.id });
+      // The round trip to the Nano takes a moment; the dashboard shows it waiting meanwhile.
+      setTimeout(() => {
+        if (this.stopped || !this.pending.has(command.id)) return;
+        this.pending.delete(command.id);
+        const ack = this.plant.apply(command);
+        this.svc.emit({ kind: 'command', id: command.id, state: ack.ok ? 'applied' : 'rejected', code: ack.code, message: ack.message, command, ack });
+      }, 450);
     }
     demo(action) {
       const p = this.plant;
@@ -356,7 +580,63 @@
       else if (action === 'invalid') p.setInvalid(p.invalidSensor ? null : 'ph');
       else if (action === 'pause') p.pause = !p.pause;
       else throw new Error('Unknown demo action');
-      this.emit({ kind: 'demo_state', spike: p.tempSpike, invalid: p.invalidSensor, paused: p.pause });
+      this.svc.emit({ kind: 'demo_state', spike: p.tempSpike, invalid: p.invalidSensor, paused: p.pause });
+    }
+    stop() { this.stopped = true; clearInterval(this.timer); }
+  }
+
+  // ---------- the stand-in for the laptop service ----------
+  // The Connection panel's choice (and the broker address, topic root and username) is remembered in this browser.
+  // A password is never stored: it stays in this tab until it closes.
+  const STORE = 'group31.connection';
+  class BrowserService {
+    constructor() {
+      this.readyState = 0; // CONNECTING, as a WebSocket starts
+      this.settings = defaults(); this.updated = null;
+      try { this.saved = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (_) { this.saved = {}; }
+      setTimeout(() => {
+        this.readyState = 1; // OPEN
+        if (this.onopen) this.onopen({});
+        this.emit(this.settingsMessage());
+        this.emit({ kind: 'calibration', values: { ...CAL }, file: 'calibration.h (built into this page)' });
+        const s = this.saved;
+        this.start(s.source === 'live' && s.url ? { source: 'live', url: s.url, root: s.root || ROOT, username: s.username || '', password: '' } : { source: 'demo' });
+        this.emit(this.engine.status());
+      }, 60);
+    }
+    emit(event) { if (this.readyState === 1 && this.onmessage) this.onmessage({ data: JSON.stringify(event) }); }
+    alerts(list, topic) { for (const a of list) this.emit({ kind: 'mqtt', topic, text: JSON.stringify(a) }); }
+    start(cfg) {
+      if (this.engine) this.engine.stop();
+      this.engine = cfg.source === 'live' ? new BridgeEngine(this, cfg) : new RigEngine(this);
+    }
+    settingsMessage() {
+      return { kind: 'settings', values: { ...this.settings }, updated: this.updated, defaults: defaults(),
+        bounds: Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f.slice(1)])), ranges: RANGES };
+    }
+    send(text) {
+      let request;
+      try { request = JSON.parse(text); } catch (_) { return; }
+      try {
+        if (request.kind === 'settings') this.changeSettings(request);
+        else if (request.kind === 'source') this.setSource(request);
+        else if (this.engine) this.engine.handle(request);
+      } catch (e) { this.emit({ kind: 'error', message: e.message }); }
+    }
+    setSource(request) {
+      if (request.source !== 'live' && request.source !== 'demo') throw new Error('Choose the real rig or the simulated rig.');
+      let cfg = { source: 'demo' };
+      if (request.source === 'live') {
+        const res = checkBrokerUrl(request.url, request.topic_root);
+        if (res.error) throw new Error(res.error);
+        cfg = { source: 'live', url: res.url, root: res.root, username: String(request.username || '').trim(), password: String(request.password || '') };
+        this.saved = { source: 'live', url: cfg.url, root: cfg.root, username: cfg.username };
+      } else this.saved = { ...this.saved, source: 'demo' };
+      let saved = true;
+      try { localStorage.setItem(STORE, JSON.stringify(this.saved)); } catch (_) { saved = false; }
+      this.start(cfg);
+      this.emit({ kind: 'source', mode: cfg.source, changed: true, saved });
+      this.emit(this.engine.status());
     }
     changeSettings(request) {
       if (request.reset === true) this.settings = defaults();
@@ -373,34 +653,10 @@
         this.settings = merged;
       }
       this.updated = new Date().toISOString();
-      this.detector.configure(this.settings);
+      if (this.engine) this.engine.detector.configure(this.settings);
       this.emit(this.settingsMessage());
     }
-    command(semantic) {
-      if (!semantic || typeof semantic !== 'object') throw new Error('Expected a semantic command');
-      const action = semantic.action;
-      if (!['setpoints', 'start', 'idle', 'reset_faults', 'stir_pwm'].includes(action)) throw new Error('Unknown action');
-      if (action === 'setpoints') {
-        const values = semantic.values || {};
-        if (!Object.keys(values).length) throw new Error('Missing values');
-        for (const [k, v] of Object.entries(values)) if (!RANGES[k] || typeof v !== 'number' || v < RANGES[k][0] || v > RANGES[k][1]) throw new Error('Invalid setpoint: ' + k);
-      } else if (action === 'stir_pwm') throw new Error('Manual PWM unavailable in PI mode');
-      else if (!['all', 'heat', 'ph', 'stir'].includes(semantic.target || 'all')) throw new Error('Invalid target or values');
-      if (!this.fresh(2)) throw new Error('Fresh controller telemetry is required.');
-      this.n += 1;
-      const command = { v: 1, type: 'command', id: 'web-' + Date.now().toString(36) + '-' + this.n, boot_id: this.plant.bootId,
-        expires_uptime_ms: (this.plant.uptime() + 5000) >>> 0, ...semantic };
-      this.pending.set(command.id, { command, at: now() });
-      this.emit({ kind: 'command', state: 'pending', command, id: command.id });
-      // The round trip to the Nano takes a moment; the dashboard shows it waiting meanwhile.
-      setTimeout(() => {
-        if (!this.pending.has(command.id)) return;
-        this.pending.delete(command.id);
-        const ack = this.plant.apply(command);
-        this.emit({ kind: 'command', id: command.id, state: ack.ok ? 'applied' : 'rejected', code: ack.code, message: ack.message, command, ack });
-      }, 450);
-    }
-    close() { clearInterval(this.timer); this.readyState = 3; }
+    close() { if (this.engine) this.engine.stop(); this.readyState = 3; }
   }
-  window.BrowserRig = BrowserRig;
+  window.BrowserRig = BrowserService;
 })();

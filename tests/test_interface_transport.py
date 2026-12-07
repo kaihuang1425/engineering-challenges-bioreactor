@@ -65,7 +65,9 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.service.topics['telemetry'], 'lab/rig/telemetry')
             self.assertEqual(self.service.settings.mqtt, {'source': 'live', 'host': 'broker.invalid', 'port': 1883, 'topic_root': 'lab/rig'})
             await ws.send(json.dumps({'kind': 'source', 'source': 'demo'}))
-            back = await recv_kind(ws, 'source')
+            # Switching away first stops the old link, which may still be waiting on the name lookup (about 11 s on
+            # some networks before it fails), so this answer can take that long.
+            back = await recv_kind(ws, 'source', timeout=30)
             self.assertEqual((back['mode'], self.service.demo, self.service.client), ('demo', True, None))
         async with connect(self.url + '/mock', origin='http://127.0.0.1:8000') as mock:
             await recv_kind(mock, 'calibration')

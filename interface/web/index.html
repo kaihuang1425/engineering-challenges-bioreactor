@@ -341,9 +341,12 @@
     </div>
     <p class="r-note" id="src-note"></p>
     <form class="r-mqf" id="mq-form" novalidate hidden>
-      <label class="r-fl" for="mq-host"><span>Broker address</span><input class="r-field" id="mq-host" type="text" autocomplete="off" spellcheck="false" placeholder="engf0001.cs.ucl.ac.uk"></label>
-      <label class="r-fl" for="mq-port"><span>Port</span><input class="r-field" id="mq-port" type="text" inputmode="numeric" autocomplete="off" placeholder="1883"></label>
+      <label class="r-fl" for="mq-url" id="mq-url-row" hidden><span>Broker WebSocket address</span><input class="r-field" id="mq-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="wss://broker.example.com:8884/mqtt"></label>
+      <label class="r-fl" for="mq-host" id="mq-host-row"><span>Broker address</span><input class="r-field" id="mq-host" type="text" autocomplete="off" spellcheck="false" placeholder="engf0001.cs.ucl.ac.uk"></label>
+      <label class="r-fl" for="mq-port" id="mq-port-row"><span>Port</span><input class="r-field" id="mq-port" type="text" inputmode="numeric" autocomplete="off" placeholder="1883"></label>
       <label class="r-fl" for="mq-root-in"><span>Topic root</span><input class="r-field" id="mq-root-in" type="text" autocomplete="off" spellcheck="false" placeholder="group31/bioreactor"></label>
+      <label class="r-fl" for="mq-user" id="mq-user-row" hidden><span>Username, if the broker needs one</span><input class="r-field" id="mq-user" type="text" autocomplete="username" spellcheck="false"></label>
+      <label class="r-fl" for="mq-pass" id="mq-pass-row" hidden><span>Password (kept in this tab only, never saved)</span><input class="r-field" id="mq-pass" type="password" autocomplete="current-password"></label>
       <p class="r-err" id="mq-err" role="alert" hidden></p>
       <div class="r-mqa"><button type="submit" class="r-btn is-primary" id="mq-save">Connect</button><button type="button" class="r-btn is-quiet" id="mq-defaults">Use the UCL defaults</button></div>
     </form>

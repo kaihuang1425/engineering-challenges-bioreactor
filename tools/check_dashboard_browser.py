@@ -189,10 +189,11 @@ def main():
                     check(page.locator('#alerts li').first.evaluate("li => li.classList.contains('is-live')"), 'The live alarm leads the alert list')
                     check(page.locator('#bell .r-bellic').evaluate("svg => /sw[AB]/.test(svg.getAttribute('class'))"), 'The bell swings for the new alarm')
                     page.locator('#bell').click()
+                    page.wait_for_function("!document.getElementById('drawer').hidden")  # drawn on the next frame
                     check(page.locator('#drawer').is_visible() and page.locator('#alerts li.is-live').count() >= 1, 'The alerts drawer opens on the live alarm')
                     page.keyboard.press('Escape')
                     page.locator('#strip-go').click()
-                    page.wait_for_function("!document.getElementById('view-diagnose').hidden && (document.querySelector('#lane-z .r-d-zf') || {getAttribute: () => ''}).getAttribute('d').length > 0")
+                    page.wait_for_function("!document.getElementById('view-diagnose').hidden && ((document.querySelector('#lane-z .r-d-zf') || {getAttribute: () => ''}).getAttribute('d') || '').length > 0")
                     check(page.locator('#lane-temp .r-span.is-anom').count() >= 1, 'Diagnose marks the alarm on the temperature lane and the detector lane')
                     check(page.locator('#log li .r-log-d.is-alarm').count() >= 1, 'The event log lists the alarm')
                     box = page.locator('#lane-temp .r-plot').bounding_box()
@@ -201,6 +202,7 @@ def main():
                     check('Detector' in page.locator('#lane-temp .r-tip-g').inner_text(), 'Hovering Diagnose reads every lane at one moment, detector score included')
                     page.mouse.move(5, 5)
                     page.locator('[data-range="60"]').click()
+                    page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")  # drawn on the next frame
                     check(page.locator('[data-range="60"]').get_attribute('aria-pressed') == 'true', 'Diagnose switches to the last minute')
                     page.locator('.r-tab[data-view="operate"]').click()
                     page.locator('#status-btn').click()
@@ -237,6 +239,7 @@ def main():
                     page.locator('.r-tab[data-view="diagnose"]').click()
                     with page.expect_download() as download_info:
                         page.locator('#csv-btn').click()
+                        page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")  # drawn on the next frame
                         check(page.locator('#csv-btn').evaluate("b => b.classList.contains('is-dl-run')"), 'The CSV button shows its ring while the file is made')
                     csv_path = Path(temp) / 'history.csv'
                     download_info.value.save_as(csv_path)
@@ -314,15 +317,18 @@ def main():
                     page.locator('#cal-temp-in').fill(f'{reading:.2f}')
                     page.locator('#cal-temp-form button[type="submit"]').click()
                     page.wait_for_function("document.getElementById('cal-temp-code').textContent.includes('OFFSET_LOW_C')")
+                    # The offsets the Nano runs with, from calibration.h.
+                    cal_h = (args.project / 'firmware' / 'bioreactor_main' / 'calibration.h').read_text(encoding='utf-8')
+                    low0, high0 = (float(re.search(rf'constexpr float {n} = (-?[0-9.]+)f;', cal_h).group(1)) for n in ('OFFSET_LOW_C', 'OFFSET_HIGH_C'))
                     low, high = offsets()
-                    check(abs(low - 0.0) < 0.06 and abs(high + 0.75) < 0.06, 'A thermometer that agrees with the dashboard keeps the offsets (0 and -0.75)')
+                    check(abs(low - low0) < 0.06 and abs(high - high0) < 0.06, f'A thermometer that agrees with the dashboard keeps the offsets ({low0:g} and {high0:g})')
                     page.locator('[data-cal-del="temp:0"]').click()
                     reading = page.evaluate('S.latest.temp')
                     page.locator('#cal-temp-in').fill(f'{reading + 0.5:.2f}')
                     page.locator('#cal-temp-form button[type="submit"]').click()
                     page.wait_for_function("document.getElementById('cal-temp-note').textContent.includes('reads 0.')")
                     low, high = offsets()
-                    check(abs(low - 0.5) < 0.06 and abs(high + 0.25) < 0.06, 'A thermometer 0.5 C higher shifts both offsets by 0.5 C')
+                    check(abs(low - (low0 + 0.5)) < 0.06 and abs(high - (high0 + 0.5)) < 0.06, 'A thermometer 0.5 C higher shifts both offsets by 0.5 C')
                     page.locator('[data-cal-ph="7"]').click()
                     page.wait_for_function("document.getElementById('cal-ph-code').textContent.includes('PH_MV7') && document.getElementById('cal-ph-code').textContent.includes('unchanged')")
                     page.locator('#cal-rpm-in').fill('1000')
