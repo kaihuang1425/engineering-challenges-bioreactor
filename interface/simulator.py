@@ -162,8 +162,8 @@ class DemoBioreactor:
             return
         if self.acid or self.base or now < self.ph_next_at - 1e-8:
             return
-        self.acid = int(self.values['ph'] > self.sp['ph'] + 0.1)
-        self.base = int(self.values['ph'] < self.sp['ph'] - 0.1)
+        self.acid = int(self.values['ph'] > self.sp['ph'] + 0.2)
+        self.base = int(self.values['ph'] < self.sp['ph'] - 0.2)
         if self.acid or self.base:
             used = self.acid_ms if self.acid else self.base_ms
             duration = min(self.PH_PULSE_S, (self.PH_DOSE_LIMIT_MS - used) / 1000)

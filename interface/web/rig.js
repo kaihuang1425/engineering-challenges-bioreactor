@@ -17,8 +17,8 @@
   // ---------- calibration: the numbers in firmware/bioreactor_main/calibration.h ----------
   const CAL = {
     THERMISTOR_TO_GND: true, DIVIDER_SUPPLY_MV: 3300, R_SERIES: 10000, R0: 9796, BETA: 3788, T0_K: 298.15,
-    OFFSET_LOW_C: 0, OFFSET_HIGH_C: -0.75, BLEND_START_C: 27.5, BLEND_END_C: 29.5, ADC_VALID_MIN_MV: 50, ADC_VALID_MAX_MV: 3000,
-    PH_MV4: 1600, PH_MV7: 1925, PH_MV10: 2238, PH_MV_MIN: 150, PH_MV_MAX: 3000, STIR_PPR: 72,
+    OFFSET_LOW_C: -0.5, OFFSET_HIGH_C: -0.75, BLEND_START_C: 27.5, BLEND_END_C: 29.5, ADC_VALID_MIN_MV: 50, ADC_VALID_MAX_MV: 3000,
+    PH_MV4: 1600, PH_MV7: 1930, PH_MV10: 2238, PH_MV_MIN: 150, PH_MV_MAX: 3000, STIR_PPR: 72,
   };
   function celsiusFromOhms(ohms) {
     const base = 1 / (1 / CAL.T0_K + Math.log(ohms / CAL.R0) / CAL.BETA) - 273.15, span = CAL.BLEND_END_C - CAL.BLEND_START_C;
@@ -90,8 +90,8 @@
       if ((this.acid || this.base) && t >= this.phOffAt - 1e-8) this.acid = this.base = 0;
       if (!(this.run.ph && mixing && this.valid('ph')) || this.faults.ph.size) { this.acid = this.base = 0; return; }
       if (this.acid || this.base || t < this.phNextAt - 1e-8) return;
-      this.acid = this.values.ph > this.sp.ph + 0.1 ? 1 : 0;
-      this.base = this.values.ph < this.sp.ph - 0.1 ? 1 : 0;
+      this.acid = this.values.ph > this.sp.ph + 0.2 ? 1 : 0;
+      this.base = this.values.ph < this.sp.ph - 0.2 ? 1 : 0;
       if (this.acid || this.base) {
         const used = this.acid ? this.acidMs : this.baseMs;
         this.phOffAt = t + Math.min(C.PH_PULSE_S, (C.PH_DOSE_LIMIT_MS - used) / 1000);

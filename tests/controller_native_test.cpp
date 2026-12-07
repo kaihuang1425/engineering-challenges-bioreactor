@@ -72,8 +72,8 @@ int main() {
     return 0;
   }
 
-  // Calibration model from FinalPIControl.txt: R0 reads 25 C; the full offset applies above the blend.
-  check(std::fabs(heatCelsiusFromOhms(Config::R0)-25.0f)<0.01f,"Thermistor at R0 reads 25 C");
+  // Calibration model: R0 is 25 C, below the blend, so the low offset applies; the full high offset applies above it.
+  check(std::fabs(heatCelsiusFromOhms(Config::R0)-(25.0f+Config::OFFSET_LOW_C))<0.01f,"Thermistor at R0 reads 25 C plus the low offset");
   {
     float r31=Config::R0*std::exp(Config::BETA*(1/(31.0f+273.15f)-1/Config::T0_K));
     check(std::fabs(heatCelsiusFromOhms(r31)-(31.0f+Config::OFFSET_HIGH_C))<0.01f,"Above the blend the high offset applies");
@@ -105,22 +105,25 @@ int main() {
   check(!heatValid&&(heatFaults&HEAT_SENSOR_INVALID)&&!heatCanReset(),"Open/short cannot be reset while invalid");
 
   // A mixing loss or invalid sensor terminates the current dose, not just the next.
-  phStart(100); phUpdate(100,true); phUpdate(15100,true);
+  const uint32_t S=Config::PH_SETTLE_MS;
+  phStart(100); phUpdate(100,true); phUpdate(100+S-1,true);
+  check(!phAcidOn,"No pH dose before the settle period has passed");
+  phUpdate(100+S,true);
   check(phAcidOn&&!phBaseOn,"pH creates one acid pulse after settling");
-  check(phAcidElapsed(15200)==100,"Telemetry includes actual in-progress pump time");
-  phUpdate(15200,false);
+  check(phAcidElapsed(200+S)==100,"Telemetry includes actual in-progress pump time");
+  phUpdate(200+S,false);
   check(!phAcidOn&&phAcidMs==100,"Mixing loss ends active dose and records actual elapsed time");
-  auto nextDose=phNextAt; phStart(15200);
+  auto nextDose=phNextAt; phStart(200+S);
   check(phNextAt==nextDose&&phAcidMs==100,"Repeated start neither reschedules nor resets dose accounting");
-  phIdle(15300); phStart(15300); phUpdate(15300,true); phUpdate(30300,true);
+  phIdle(300+S); phStart(300+S); phUpdate(300+S,true); phUpdate(300+2*S,true);
   check(phAcidOn,"Explicit idle/start waits a new settle period");
-  adcMv[Config::PH_SENSOR_PIN]=0; phUpdate(30400,true);
+  adcMv[Config::PH_SENSOR_PIN]=0; phUpdate(400+2*S,true);
   check(!phAcidOn&&!phValid&&phAcidMs==200,"Bad pH sample stops current pulse immediately");
-  phUpdate(33400,true);
+  phUpdate(3400+2*S,true);
   check((phFaults&PH_SENSOR_INVALID)&&!phRun&&!phCanReset(),"Persistent invalid pH is latched");
-  adcMv[Config::PH_SENSOR_PIN]=ph7Mv; phUpdate(33500,true); phResetFaults();
+  adcMv[Config::PH_SENSOR_PIN]=ph7Mv; phUpdate(3500+2*S,true); phResetFaults();
   check(!phFaults&&!phRun&&phAcidMs==200,"pH reset preserves actual lifetime dose");
-  phAcidMs=59900; phRun=true; phWasMixing=true; phNextAt=34000; phUpdate(34000,true); phUpdate(34100,true);
+  phAcidMs=59900; phRun=true; phWasMixing=true; phNextAt=4000+2*S; phUpdate(4000+2*S,true); phUpdate(4100+2*S,true);
   check(phAcidMs==60000&&(phFaults&PH_DOSE_LIMIT)&&!phAcidOn,"Final pulse is shortened to remaining lifetime budget");
   check(!phCanReset(),"Reset cannot renew an exhausted dose budget");
   phAcidMs=0; phAcidOn=true; phPumpStartedAt=UINT32_MAX-99; phPumpsOff(100);
@@ -173,10 +176,10 @@ int main() {
   stirIdle(8201);
   phFaults=0; phAcidMs=0; phBaseMs=0; phRun=true; phValid=true;
   phWasMixing=true; phNextAt=9000; phUpdate(9000,false); phUpdate(10000,true);
-  check(!phAcidOn&&phNextAt==25000,"Resuming mixing starts a fresh settling interval");
-  phUpdate(24999,true); check(!phAcidOn,"No dose before resumed mixing has settled");
-  phUpdate(25000,true); check(phAcidOn,"Dosing resumes after the fresh settling interval");
-  phIdle(25100);
+  check(!phAcidOn&&phNextAt==10000+Config::PH_SETTLE_MS,"Resuming mixing starts a fresh settling interval");
+  phUpdate(9999+Config::PH_SETTLE_MS,true); check(!phAcidOn,"No dose before resumed mixing has settled");
+  phUpdate(10000+Config::PH_SETTLE_MS,true); check(phAcidOn,"Dosing resumes after the fresh settling interval");
+  phIdle(10100+Config::PH_SETTLE_MS);
 
   resetProtocol(); heatSetpoint=33.5; phSetpoint=5;
   auto good=cmd("set1","\"action\":\"setpoints\",\"values\":{\"temp\":30,\"ph\":6}");

@@ -13,9 +13,9 @@ CAL_FILE = Path(__file__).resolve().parents[1] / 'firmware' / 'bioreactor_main' 
 DEFAULTS = {
     'THERMISTOR_TO_GND': True, 'DIVIDER_SUPPLY_MV': 3300.0, 'R_SERIES': 10000.0,
     'R0': 9796.0, 'BETA': 3788.0, 'T0_K': 298.15,
-    'OFFSET_LOW_C': 0.0, 'OFFSET_HIGH_C': -0.75, 'BLEND_START_C': 27.5, 'BLEND_END_C': 29.5,
+    'OFFSET_LOW_C': -0.5, 'OFFSET_HIGH_C': -0.75, 'BLEND_START_C': 27.5, 'BLEND_END_C': 29.5,
     'ADC_VALID_MIN_MV': 50.0, 'ADC_VALID_MAX_MV': 3000.0,
-    'PH_MV4': 1600.0, 'PH_MV7': 1925.0, 'PH_MV10': 2238.0, 'PH_MV_MIN': 150.0, 'PH_MV_MAX': 3000.0,
+    'PH_MV4': 1600.0, 'PH_MV7': 1930.0, 'PH_MV10': 2238.0, 'PH_MV_MIN': 150.0, 'PH_MV_MAX': 3000.0,
     'STIR_PPR': 72.0,
 }
 LINE = re.compile(r'^\s*constexpr\s+(bool|float|double|int)\s+([A-Z0-9_]+)\s*=\s*([-+0-9.eE]+|true|false)[fF]?\s*;', re.M)

@@ -24,14 +24,14 @@ constexpr float HEAT_INTEGRAL_BAND_C = 1.2f;   // integrate only within +/-1.2 C
 constexpr float HEAT_INTEGRAL_MAX_PCT = 12.0f; // integral clamp, 0..12 percent
 constexpr float HEAT_MAX_DUTY = 0.60f;         // ~28.8 W, under the 30 W heater rating
 constexpr uint32_t HEAT_SAMPLE_MS = 1000;
-constexpr int HEAT_ADC_READS = 8;              // ADC reads averaged per sample
+constexpr int HEAT_ADC_READS = 16;             // ADC reads averaged per sample
 constexpr float PH_DEFAULT = 5.0f;
-constexpr float PH_DEADBAND = 0.1f;
+constexpr float PH_DEADBAND = 0.2f;    // no dose within +/-0.2 of the target (pH team's tolerance)
 constexpr float PH_VALID_MIN = 2.0f;
 constexpr float PH_VALID_MAX = 12.0f;
 constexpr uint32_t PH_SAMPLE_MS = 100;
 constexpr uint32_t PH_BAD_MS = 3000;
-constexpr uint32_t PH_SETTLE_MS = 15000;
+constexpr uint32_t PH_SETTLE_MS = 30000; // no dose until the stirrer has run this long (pH team)
 constexpr uint32_t PH_PULSE_MS = 500;   // one dose (team tuning)
 constexpr uint32_t PH_MIX_MS = 60000;   // wait after each dose (team tuning)
 // Actual on-time per pump since boot. Commands never reset this budget.

@@ -12,8 +12,9 @@
 namespace Config {
 
 // ----- Temperature (heating): thermistor in a divider on THERMISTOR_PIN ------
-// Source: heating team's FinalPIControl.txt (December 2026).
-// Wiring that these numbers assume:  3V3 -- 10k fixed -- A0 -- thermistor -- GND
+// Source: heating team's Nano ESP32 PI controller (7 Dec 2026).
+// Wiring that these numbers assume:  3V3 -- 10k fixed -- A0 -- thermistor -- GND,
+// with 100 nF from A0 to GND to steady the reading.
 // Quick check: hold the probe in your hand. The dashboard's "sensor voltage"
 // should FALL as it warms. If it rises, the divider is the other way round:
 // set THERMISTOR_TO_GND = false (that means 3V3 -- thermistor -- A0 -- 10k -- GND).
@@ -28,7 +29,7 @@ constexpr float BETA = 3788.0f;
 constexpr float T0_K = 298.15f;               // 25 C
 // Correction added to the beta-model reading: OFFSET_LOW_C below BLEND_START_C,
 // OFFSET_HIGH_C above BLEND_END_C, sliding linearly in between.
-constexpr float OFFSET_LOW_C = 0.0f;
+constexpr float OFFSET_LOW_C = -0.5f;
 constexpr float OFFSET_HIGH_C = -0.75f;
 constexpr float BLEND_START_C = 27.5f;
 constexpr float BLEND_END_C = 29.5f;
@@ -42,7 +43,7 @@ constexpr float ADC_VALID_MAX_MV = 3000.0f;
 // The current numbers were measured on an Uno at 5 V. Measure again on the
 // Nano ESP32 at 3.3 V before setting PH_COMMISSIONED.
 constexpr float PH_MV4 = 1600.0f;
-constexpr float PH_MV7 = 1925.0f;
+constexpr float PH_MV7 = 1930.0f;
 constexpr float PH_MV10 = 2238.0f;
 // Probe-board voltages outside this window are treated as no reading.
 constexpr float PH_MV_MIN = 150.0f;

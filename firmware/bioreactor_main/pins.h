@@ -18,7 +18,7 @@ constexpr int THERMISTOR_PIN = A0;   // heating: middle of the 10k + thermistor 
 constexpr int PH_SENSOR_PIN = A1;    // pH board analog output (PO)
 constexpr int STIR_SENSOR_PIN = D2;  // IR speed sensor digital output (OUT)
 // Outputs (PWM)
-constexpr int HEATER_PIN = D3;       // heater MOSFET gate. Not D9: D9 is the base pump.
+constexpr int HEATER_PIN = D3;       // heater MOSFET gate via 220R, 10k gate-to-GND pull-down. Not D9: D9 is the base pump.
 constexpr int STIR_MOTOR_PIN = D5;   // motor MOSFET gate
 constexpr int PH_ACID_PIN = D6;      // acid pump driver input
 constexpr int PH_BASE_PIN = D9;      // base pump driver input
