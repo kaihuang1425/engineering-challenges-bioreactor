@@ -227,6 +227,16 @@ int main() {
   uartTx.ackCount=0; uartTx.ackHead=0;
   Serial0.feed(idle+"\r\n"); while(Serial0.available()) readCommands(Serial0,uartRx,uartTx,false);
   check(!heatRun,"Valid CRLF frame executes once");
+  // The gateway is a Nano ESP32 too, so its reset text arrives on D0 before its first frame.
+  heatRun=true; uartTx.ackCount=0; uartTx.ackHead=0;
+  Serial0.feed(std::string("\xff\x00",2)+"ESP-ROM:esp32s3-20210327\r\nBuild:Mar 27 2021\r\n"
+               "rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)\r\n{\"truncated\":\r\n");
+  while(Serial0.available()) readCommands(Serial0,uartRx,uartTx,false);
+  check(heatRun,"Gateway reset text changes nothing");
+  uartTx.ackCount=0; uartTx.ackHead=0;
+  Serial0.feed(cmd("after-reset","\"action\":\"idle\",\"target\":\"heat\"")+"\n");
+  while(Serial0.available()) readCommands(Serial0,uartRx,uartTx,false);
+  check(!heatRun,"First frame after gateway reset text executes");
   Serial0.writable=0; size_t before=uartTx.activePosition; drainTx(Serial0,uartTx);
   check(uartTx.activePosition==before,"Full serial TX returns without blocking");
   std::cout<<checks<<" commissioned-copy fault and protocol checks passed\n";

@@ -1,9 +1,10 @@
 /*
- * Group 31: ESP32 DevKitC UART <-> MQTT gateway.
- * Board: ESP32 Dev Module, Espressif Arduino core 3.x.
+ * Group 31: UART <-> MQTT gateway on a second Arduino Nano ESP32.
+ * Board: Arduino Nano ESP32 (Pin Numbering: By Arduino pin), Espressif Arduino core 3.x.
  * Libraries: ArduinoJson 7, PubSubClient 2.8.
  * Protocol: ../../docs/PROTOCOL.md. The Nano owns every physical control loop.
- * Nano D1/TX -> GPIO16/RX; Nano D0/RX <- GPIO17/TX; shared GND, 3.3 V logic.
+ * Controller D1/TX -> gateway D0/RX; controller D0/RX <- gateway D1/TX; shared GND, 3.3 V logic.
+ * Serial0 is the D0/D1 UART, as on the controller; Serial is USB, for messages to a person.
  * Reconnect attempts are bounded but synchronous, NOT wholly non-blocking.
  */
 #include <WiFi.h>
@@ -33,7 +34,7 @@
 #include <esp_eap_client.h>
 #endif
 
-HardwareSerial &nano = Serial2;
+HardwareSerial &nano = Serial0;
 WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
 char nanoLine[GATEWAY_MAX_FRAME + 1];

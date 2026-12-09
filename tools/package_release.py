@@ -13,7 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = ('main.py', 'requirements.txt', '.gitignore')
 # The guides travel in the zip but are kept off GitHub, so a fresh clone builds without them.
-ROOT_DOCS = ('README.md', 'INTEGRATION.md', 'AGENTS.md', 'CLAUDE.md')
+ROOT_DOCS = ('README.md', 'SETUP.md', 'INTEGRATION.md', 'AGENTS.md', 'CLAUDE.md')
 SOURCE_DIRS = ('firmware', 'interface', 'docs', 'protocol', 'tests', 'tools')
 REQUIRED = ROOT_FILES + (
     'interface/__init__.py',

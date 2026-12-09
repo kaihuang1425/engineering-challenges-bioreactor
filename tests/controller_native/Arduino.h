@@ -7,7 +7,7 @@
 #include <cstring>
 #include <deque>
 #include <string>
-constexpr int A0=14, A1=15, D0=0, D1=1, D2=2, D3=3, D5=5, D6=6, D9=9, D10=10;
+constexpr int A0=14, A1=15, D0=0, D1=1, D2=2, D3=3, D5=5, D6=6, D8=8, D9=9, D10=10;
 constexpr int OUTPUT=1, INPUT_PULLUP=2, RISING=3, LOW=0, HIGH=1, ADC_11db=3, SERIAL_8N1=0;
 #define IRAM_ATTR
 inline uint32_t testMillis=0, testMicros=0;
