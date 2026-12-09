@@ -49,7 +49,7 @@ constexpr float PH_MV10 = 2238.0f;
 constexpr float PH_MV_MIN = 150.0f;
 constexpr float PH_MV_MAX = 3000.0f;
 
-// ----- Stirring speed: IR sensor pulses per shaft revolution ----------------
+// ----- Stirring speed: Hall sensor pulses per shaft revolution --------------
 // To calibrate: run the stirrer at a steady speed, measure the real RPM with a
 // tachometer (or count turns of a marked shaft for 30 s and multiply by 2),
 // and compare with the dashboard. new PPR = PPR x dashboard RPM / real RPM.

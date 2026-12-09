@@ -31,9 +31,9 @@ constexpr float PH_VALID_MIN = 2.0f;
 constexpr float PH_VALID_MAX = 12.0f;
 constexpr uint32_t PH_SAMPLE_MS = 100;
 constexpr uint32_t PH_BAD_MS = 3000;
-constexpr uint32_t PH_SETTLE_MS = 30000; // no dose until the stirrer has run this long (pH team)
+constexpr uint32_t PH_SETTLE_MS = 1000;  // no dose until the stirrer has run this long (9 Dec: Eric, 1 s so pH doses almost as soon as it turns; pH team's value was 30 s)
 constexpr uint32_t PH_PULSE_MS = 500;   // one dose (team tuning)
-constexpr uint32_t PH_MIX_MS = 60000;   // wait after each dose (team tuning)
+constexpr uint32_t PH_MIX_MS = 10000;   // wait after each dose (9 Dec: Eric, 10 s to try faster dosing; pH team's value was 60 s)
 // Actual on-time per pump since boot. Commands never reset this budget.
 constexpr uint32_t PH_DOSE_LIMIT_MS = 60000;
 // Stirring: closed-loop RPM control from stirringSystem.ino (wet calibration).

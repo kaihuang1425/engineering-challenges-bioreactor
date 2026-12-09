@@ -10,16 +10,16 @@
 //  share a pin, a sensor isn't on an analog pin, or a job uses the UART pins.
 //
 //  The Nano ESP32 runs at 3.3 V. Nothing may put more than 3.3 V on any pin:
-//  power the thermistor divider, IR sensor and pH board signal from 3V3, not 5V.
+//  power the thermistor divider, Hall sensor and pH board signal from 3V3, not 5V.
 // =============================================================================
 namespace Config {
 // Sensors
 constexpr int THERMISTOR_PIN = A0;   // heating: middle of the 10k + thermistor divider
 constexpr int PH_SENSOR_PIN = A1;    // pH board analog output (PO)
-constexpr int STIR_SENSOR_PIN = D2;  // IR speed sensor digital output (OUT)
+constexpr int STIR_SENSOR_PIN = D2;  // Hall speed sensor digital output (OUT)
 // Outputs (PWM)
 constexpr int HEATER_PIN = D9;       // heater MOSFET gate via 220R, 10k gate-to-GND pull-down
-constexpr int STIR_MOTOR_PIN = D5;   // motor MOSFET gate
+constexpr int STIR_MOTOR_PIN = D3;   // motor MOSFET gate (was D5 until 9 Dec), 10k gate-to-GND pull-down
 constexpr int PH_ACID_PIN = D6;      // acid pump driver input
 constexpr int PH_BASE_PIN = D8;      // base pump driver input
 constexpr int FAULT_LED_PIN = D10;   // on while any subsystem has a fault
