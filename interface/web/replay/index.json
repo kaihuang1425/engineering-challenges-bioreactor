@@ -1,0 +1,71 @@
+{
+ "replays": [
+  {
+   "name": "2026-12-09",
+   "title": "Real rig, 9 Dec 2026",
+   "files": [
+    {
+     "href": "replay/data/bioreactor_log_2026-12-09.csv",
+     "label": "All readings"
+    },
+    {
+     "href": "replay/data/temperature_2026-12-09.csv",
+     "label": "Temperature"
+    },
+    {
+     "href": "replay/data/heating_2026-12-09.csv",
+     "label": "Heating"
+    },
+    {
+     "href": "replay/data/ph_2026-12-09.csv",
+     "label": "pH"
+    },
+    {
+     "href": "replay/data/stirring_2026-12-09.csv",
+     "label": "Stirring"
+    }
+   ]
+  },
+  {
+   "name": "practice-1",
+   "title": "Practice 1: a normal run (simulated)",
+   "files": [
+    {
+     "href": "replay/data/practice-1.csv",
+     "label": "All readings"
+    }
+   ]
+  },
+  {
+   "name": "practice-2",
+   "title": "Practice 2: sensor problems (simulated)",
+   "files": [
+    {
+     "href": "replay/data/practice-2.csv",
+     "label": "All readings"
+    }
+   ]
+  },
+  {
+   "name": "practice-3",
+   "title": "Practice 3: safety stops (simulated)",
+   "files": [
+    {
+     "href": "replay/data/practice-3.csv",
+     "label": "All readings"
+    }
+   ]
+  },
+  {
+   "name": "practice-4",
+   "title": "Practice 4: lost data and a controller restart (simulated)",
+   "files": [
+    {
+     "href": "replay/data/practice-4.csv",
+     "label": "All readings"
+    }
+   ]
+  }
+ ],
+ "latest": "2026-12-09"
+}

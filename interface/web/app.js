@@ -11,7 +11,9 @@ const localWsPort = /^\d{1,5}$/.test(requestedWsPort) && Number(requestedWsPort)
 const IS_MOCK = location.pathname.replace(/\/+$/, '') === '/mock';
 // A copy of this page on a website (or opened straight from the folder) has no laptop service to talk to, so it runs
 // the simulated rig in rig.js inside the browser instead. Served by `python main.py`, it always uses the real service.
-const HOSTED = !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname) || new URLSearchParams(location.search).has('browser-rig');
+// ?replay plays recorded real-rig data in the page (rig.js ReplayEngine), so it uses the page's own rig too.
+const HOSTED = !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname) || new URLSearchParams(location.search).has('browser-rig')
+  || new URLSearchParams(location.search).has('replay');
 const CONFIG = {
   FAKE_DATA: false, // Mode is chosen by python main.py --demo/--live, never inferred.
   BROKER_URL: 'ws://127.0.0.1:' + localWsPort + (IS_MOCK ? '/mock' : ''),
@@ -41,7 +43,8 @@ const $ = id => document.getElementById(id);
 const num = x => typeof x === 'number' && Number.isFinite(x) ? x : null;
 const fmt = (v, dp) => num(v) === null ? '--' : v.toFixed(dp);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const clockText = t => new Date(t).toLocaleTimeString('en-GB', { hour12: false });
+// In a replay every time on the page is moved to when it was recorded (S.clockShift, from rig.js); otherwise 0.
+const clockText = t => new Date(t + (S.clockShift || 0)).toLocaleTimeString('en-GB', { hour12: false });
 const unitText = k => SPEC[k].unit ? ' ' + SPEC[k].unit : '';
 const withUnit = (text, k) => text === '--' ? text : text + unitText(k);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -58,7 +61,7 @@ const S = {
   edit: null, ask: null, askFrom: null, askValue: null, drafts: {}, errors: {},
   demo: { spike: false, invalid: false, paused: false },
   toast: null, toastN: 0, flash: {}, flashN: 0,
-  wakeAt: 0, runs: {}, dl: 'idle',
+  wakeAt: 0, runs: {}, dl: 'idle', restore: null, replays: null,
   settings: null, settingsPending: null, settingsError: '', savedGroup: null, savedAt: 0, zThreshold: 3.5,
   cal: null, calFile: null, calPoints: { temp: [], rpm: [] }, calPh: {}, calErr: {}, calV: 0,
 };
@@ -93,13 +96,54 @@ function trackRuns(r, at, late) {
   }
 }
 
+// After a restart the Nano's targets fall back to its built-in defaults. If this page watched the restart happen, it
+// sends the targets the Nano confirmed before it again, through the normal command path, so the Nano still has to
+// confirm them. Run is never sent again: every loop stays Idle until someone presses Run.
+const RESTORE = { SEEN_WITHIN_MS: 120000, NEW_BOOT_MS: 60000, WINDOW_MS: 30000, TRIES: 2 };
+const sameTarget = (k, a, b) => num(a) !== null && num(b) !== null && Math.abs(a - b) < SPEC[k].step / 2;
+function planRestore(prev, prevAt, r) {
+  if (!prev || Date.now() - prevAt > RESTORE.SEEN_WITHIN_MS || num(r.uptime_ms) === null || r.uptime_ms > RESTORE.NEW_BOOT_MS) return null;
+  const want = {}, boot = {};
+  for (const k of KEYS) {
+    const v = prev['sp_' + k], b = r['sp_' + k];
+    if (num(v) === null || v < SPEC[k].min || v > SPEC[k].max || num(b) === null || sameTarget(k, v, b)) continue;
+    if (k === 'rpm' && (prev.stir_mode !== 'pi' || r.stir_mode !== 'pi')) continue;
+    want[k] = v; boot[k] = b;
+  }
+  // A short random wait lets one open page restore the targets first; the others then find nothing left to send.
+  return Object.keys(want).length ? { boot: r.boot_id, want, bootSp: boot, at: Date.now() + 1500 + Math.random() * 1500, until: Date.now() + RESTORE.WINDOW_MS, tries: 0 } : null;
+}
+function restoreText(want) {
+  return Object.keys(want).map(k => k === 'ph' ? 'pH ' + fmt(want[k], SPEC[k].dp) : withUnit(fmt(want[k], SPEC[k].dp), k)).join(', ');
+}
+function checkRestore() {
+  const p = S.restore, r = S.latest;
+  if (!p || !r) return;
+  if (r.boot_id !== p.boot || Date.now() > p.until) { S.restore = null; return; }
+  if (Date.now() < p.at || Object.keys(S.pending).length) return;
+  // Only targets the Nano still holds at its restart value: one restored by another page, or changed by hand since
+  // the restart, is left alone.
+  const values = {};
+  for (const k of Object.keys(p.want)) if (sameTarget(k, r['sp_' + k], p.bootSp[k])) values[k] = p.want[k];
+  if (!Object.keys(values).length) { S.restore = null; return; }
+  if (p.tries >= RESTORE.TRIES || !commandsReady()) return;
+  p.tries += 1; p.at = Date.now() + 6000;
+  sendCommand({ action: 'setpoints', values });
+}
+
 function handleTelemetry(r, snapshotAge = null) {
   const rebooted = !!S.latest && S.latest.boot_id !== r.boot_id;
   if (rebooted) {
     S.samples.length = 0;
     S.runs = {};
-    $('operation-state').textContent = 'Controller reboot detected; previous commands need a new request.';
-    showToast('bad', 'Controller restarted', 'Earlier commands need sending again.');
+    S.restore = snapshotAge === null && S.service?.mode === 'live' ? planRestore(S.latest, S.lastAt, r) : null;
+    if (S.restore) {
+      $('operation-state').textContent = 'Controller reboot detected; sending the previous targets again. Every loop is Idle.';
+      showToast('bad', 'Controller restarted', 'Sending your targets again: ' + restoreText(S.restore.want) + '. Every loop is Idle; press Run to start.');
+    } else {
+      $('operation-state').textContent = 'Controller reboot detected; previous commands need a new request.';
+      showToast('bad', 'Controller restarted', 'Earlier commands need sending again.');
+    }
   }
   const first = !S.latest;
   S.latest = r;
@@ -124,6 +168,7 @@ function handleTelemetry(r, snapshotAge = null) {
     logRow(r);
   }
   if (first) S.wakeAt = performance.now();
+  if (snapshotAge === null) checkRestore();
   schedule();
 }
 
@@ -160,20 +205,45 @@ function alertTitle(a) {
 }
 
 function logRow(r) {
-  S.log.push([new Date().toISOString(), r.boot_id, r.seq, r.uptime_ms, r.simulation,
+  S.log.push([new Date(Date.now() + (S.clockShift || 0)).toISOString(), r.boot_id, r.seq, r.uptime_ms, r.simulation,
     r.temp, r.ph, r.rpm, r.sp_temp, r.sp_ph, r.sp_rpm, r.heater, r.motor, r.acid, r.base, r.acid_ms, r.base_ms,
-    r.valid.temp, r.valid.ph, r.valid.rpm, r.run.heat, r.run.ph, r.run.stir, r.mixing, r.stir_mode, JSON.stringify(r.faults)]);
+    r.valid.temp, r.valid.ph, r.valid.rpm, r.run.heat, r.run.ph, r.run.stir, r.mixing, r.stir_mode, JSON.stringify(r.faults),
+    r.diagnostics || null]); // the raw sensor signals ride along for the subsystem export; the full CSV keeps its 26 columns
   if (S.log.length > CONFIG.MAX_LOG_ROWS) S.log.shift();
+}
+const LOG_COLS = 26;
+function saveCSV(name, header, rows) {
+  const quote = v => v == null ? '' : '"' + String(v).replaceAll('"', '""') + '"';
+  const text = header + '\n' + rows.map(row => row.map(quote).join(',')).join('\n');
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  const link = document.createElement('a'); link.href = url;
+  link.download = name + '_' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv';
+  link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('ok', 'CSV downloaded', rows.length.toLocaleString('en-GB') + ' rows');
+}
+// One subsystem's columns, with the raw sensor signals the Nano reports (empty for rows logged before they were kept).
+const LOOP_CSV = {
+  temp: { file: 'heating', head: 'temp_C,temp_valid,sp_temp,heater,heat_run,heating_faults,raw_temp_C,temp_mv,temp_ohm,motor,rpm',
+    row: (L, d, f) => [L[5], L[17], L[8], L[11], L[20], f.heating, d.raw_temp, d.temp_mv, d.temp_ohm, L[12], L[7]] },
+  ph: { file: 'ph', head: 'pH,ph_valid,sp_ph,acid,base,acid_ms,base_ms,ph_run,mixing,ph_faults,ph_mv',
+    row: (L, d, f) => [L[6], L[18], L[9], L[13], L[14], L[15], L[16], L[21], L[23], f.ph, d.ph_mv] },
+  rpm: { file: 'stirring', head: 'rpm,rpm_valid,sp_rpm,motor,stir_run,mixing,stir_mode,stirring_faults,stir_integral_pwm',
+    row: (L, d, f) => [L[7], L[19], L[10], L[12], L[22], L[23], L[24], f.stirring, d.stir_integral_pwm] },
+};
+function downloadLoopCSV(k) {
+  const spec = LOOP_CSV[k];
+  if (!spec || !S.log.length) return;
+  const rows = S.log.map(L => {
+    let f = {};
+    try { f = JSON.parse(L[25]) || {}; } catch (_) { f = {}; }
+    const faults = Object.fromEntries(['heating', 'ph', 'stirring'].map(g => [g, (f[g] || []).join(' ')]));
+    return [L[0], L[1], L[2], L[3]].concat(spec.row(L, L[LOG_COLS] || {}, faults));
+  });
+  saveCSV('bioreactor_' + spec.file, 'received_utc,boot_id,seq,uptime_ms,' + spec.head, rows);
 }
 function downloadCSV() {
   const header = 'received_utc,boot_id,seq,uptime_ms,simulation,temp_C,pH,rpm,sp_temp,sp_ph,sp_rpm,heater,motor,acid,base,acid_ms,base_ms,temp_valid,ph_valid,rpm_valid,heat_run,ph_run,stir_run,mixing,stir_mode,faults';
-  const quote = v => v == null ? '' : '"' + String(v).replaceAll('"', '""') + '"';
-  const text = header + '\n' + S.log.map(row => row.map(quote).join(',')).join('\n');
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
-  const link = document.createElement('a'); link.href = url;
-  link.download = 'bioreactor_log_' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv';
-  link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast('ok', 'CSV downloaded', S.log.length.toLocaleString('en-GB') + ' rows');
+  saveCSV('bioreactor_log', header, S.log.map(row => row.slice(0, LOG_COLS)));
 }
 // The ring on the CSV button closes while the file is made, then ticks, so a click always shows it worked.
 function startDownload() {
@@ -223,6 +293,7 @@ function connect() {
     else if (data.kind === 'detector') onDetector(data);
     else if (data.kind === 'status') {
       S.service = data;
+      S.clockShift = data.mode === 'replay' && data.replay && Number.isFinite(data.replay.shift_ms) ? data.replay.shift_ms : 0;
       if (data.topics) { CONFIG.TOPIC_TELEMETRY = data.topics.telemetry; CONFIG.TOPIC_ALERTS = data.topics.alerts; }
       CONFIG.FAKE_DATA = data.mode === 'demo' || data.mode === 'mock';
       schedule();
@@ -444,6 +515,42 @@ function nearestIn(pts, t) {
   return best && Math.abs(best.t - t) <= CONFIG.GAP_AFTER_MS ? best : null;
 }
 
+// The strip under a chart: green where the loop was running, the heater or motor duty (0 to 100 %) as a filled line,
+// and for pH each acid (amber) or base (blue) dose as a tick.
+const osTemplate = (k, W) => `<div class="r-os" aria-hidden="true"><div class="r-os-runs"></div>` +
+  `<svg viewBox="0 0 ${W} 20" preserveAspectRatio="none"><path class="r-o-a"></path><path class="r-o-l"></path></svg><div class="r-doses"></div></div>` +
+  `<span class="r-os-n" aria-hidden="true">${SPEC[k].out || 'Pumps'}</span>`;
+// Where in [t0, now] the loop ran, as fractions of the width. A run ends at a data gap or at the last packet.
+function runBands(pts, sub, t0, span, now) {
+  const fx = t => clamp((t - t0) / span, 0, 1), bands = [];
+  let from = null, last = null;
+  const close = () => { if (from !== null) bands.push({ x0: fx(from), x1: fx(Math.min(now, last.t + 1000)) }); from = null; };
+  for (const s of pts) {
+    if (last && s.t - last.t > CONFIG.GAP_AFTER_MS) close();
+    if (s.run && s.run[sub]) { if (from === null) from = Math.max(s.t, t0); }
+    else close();
+    last = s;
+  }
+  if (last) close();
+  return bands.filter(b => b.x1 > b.x0);
+}
+function paintStrip(box, k, pts, t0, span, W, now) {
+  const os = box.querySelector('.r-os'), sp = SPEC[k], H = 20;
+  const runs = runBands(pts, sp.sub, t0, span, now);
+  syncList(os.querySelector('.r-os-runs'), runs, spanEl('r-os-run'), (el, b) => { el.style.left = pct(b.x0); el.style.width = pct(b.x1 - b.x0); });
+  const X = t => ((t - t0) / span) * W;
+  const p = sp.out ? seriesPath(pts, s => num(k === 'temp' ? s.heater : s.motor), X, v => H - clamp(v, 0, 1) * H, H) : { line: '', area: '' };
+  os.querySelector('.r-o-a').setAttribute('d', p.area); os.querySelector('.r-o-l').setAttribute('d', p.line);
+  const doses = sp.out ? [] : pts.filter(s => s.dose && s.t >= t0);
+  syncList(os.querySelector('.r-doses'), doses, spanEl(), (el, s) => { el.className = 'r-dose' + (s.dose === 'base' ? ' is-base' : ''); el.style.left = pct(clamp((s.t - t0) / span, 0, 1)); });
+  return runs;
+}
+// How the run strip reads to a screen reader, before the chart's marked events.
+function runWords(k, runs) {
+  const page = k === 'ph' ? 'pH' : SPEC[k].page.toLowerCase(), cover = runs.reduce((a, b) => a + b.x1 - b.x0, 0);
+  return !runs.length ? page + ' idle throughout' : cover > 0.98 ? page + ' running throughout' : page + ' running part of the time';
+}
+
 // ---------- fault events: one grammar on every chart ----------
 // faint red = the reading looked abnormal; red with an edge = the alarm was raised;
 // red hatching = no reading (rig or sensor); grey hatching = no data reached the PC.
@@ -555,6 +662,7 @@ function tipRows(k, s, runs, detail) {
   if (k === 'temp' && num(s.heater) !== null) rows.push({ l: 'Heater', v: Math.round(s.heater * 100) + ' %' });
   if (k === 'rpm' && num(s.motor) !== null) rows.push({ l: 'Motor', v: Math.round(s.motor * 100) + ' %' });
   if (k === 'ph' && s.dose) rows.push({ l: 'Dose', v: s.dose === 'acid' ? 'Acid' : 'Base' });
+  if (s.run) rows.push({ l: 'Loop', v: s.run[sp.sub] ? 'Running' : 'Idle' });
   const ev = eventAt(runs, s.t);
   if (ev) rows.push({ l: 'State', v: ev, bad: true });
   if (detail) {
@@ -605,7 +713,7 @@ function plateTemplate(k) {
   <p class="r-err" id="err-${k}" role="alert" hidden></p>
   <div class="r-msg" id="msg-${k}" hidden><span class="r-msg-t"></span><span class="r-beam" hidden></span></div>
   <div class="r-fault" id="fault-${k}" hidden><span class="r-fault-t"></span><button type="button" class="r-btn remote-control" id="reset-${k}" data-action="reset_faults" data-target="${sp.sub}" disabled>Reset</button></div>
-  <div class="r-chart" id="chart-${k}" role="img" aria-label="${sp.name} chart">
+  <div class="r-chart has-os" id="chart-${k}" role="img" aria-label="${sp.name} chart">
     <div class="r-plot">
       <div class="r-spans"></div>
       <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><rect class="r-c-band" x="0" width="300"></rect><path class="r-c-sp"></path><path class="r-c-pv"></path><path class="r-c-out"></path></svg>
@@ -614,6 +722,7 @@ function plateTemplate(k) {
       <span class="r-empty" hidden>No data yet</span>
     </div>
     <span class="r-yl is-top"></span><span class="r-yl is-bot"></span>
+    ${osTemplate(k, 300)}
   </div>
   <div class="r-fp-f"><span class="r-kvs" id="foot-${k}"></span><span class="r-fp-f-r" id="win-${k}"></span></div>
   <span class="sr-only" id="state-${k}" aria-live="polite"></span>
@@ -756,8 +865,9 @@ function renderPlate(k, now) {
     const hov = S.hover && S.hover.scope === k ? hoverAt(k, c, S.hover.f, 300, 100, runs, false) : null;
     drawHover(el.c.hov, hov);
     const marked = [...new Set(spans.filter(p => p.cls !== 'is-lead').map(p => ({ 'is-anom': 'an anomaly', 'is-inv': 'no valid reading', 'is-gap': 'no data' })[p.cls]))];
-    el.c.box.setAttribute('aria-label', sp.name + ' over the last ' + windowText() + ', shown from ' + c.yLo + ' to ' + c.yHi + unitText(k) + ', target ' + tg + unitText(k) + (marked.length ? '; marked: ' + marked.join(', ') : ''));
-  }
+    const ran = paintStrip(el.c.box, k, c.pts, c.t0, span, 300, now);
+    el.c.box.setAttribute('aria-label', sp.name + ' over the last ' + windowText() + ', shown from ' + c.yLo + ' to ' + c.yHi + unitText(k) + ', target ' + tg + unitText(k) + '; ' + runWords(k, ran) + (marked.length ? '; marked: ' + marked.join(', ') : ''));
+  } else paintStrip(el.c.box, k, [], 0, 1, 300, now);
   syncList(el.foot, footOf(k, stale), () => {
     const g = document.createElement('span');
     g.innerHTML = '<span class="r-kvl"></span><span class="r-kvv"></span>';
@@ -786,17 +896,17 @@ function renderEditors() {
 const L = {};
 function laneTemplate(k) {
   const sp = SPEC[k];
-  return `<div class="r-lane" id="lane-${k}"><span class="r-lane-n">${sp.name}${sp.unit ? ' (' + sp.unit + ')' : ''}</span><div class="r-plot"><div class="r-spans"></div>` +
+  return `<div class="r-lane has-os" id="lane-${k}"><span class="r-lane-n">${sp.name}${sp.unit ? ' (' + sp.unit + ')' : ''}</span><div class="r-plot"><div class="r-spans"></div>` +
     '<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><rect class="r-c-band" x="0" width="1000"></rect><path class="r-c-sp"></path><path class="r-c-pv"></path><path class="r-c-out"></path></svg>' +
-    '<span class="r-edge" hidden></span><div class="r-doses"></div>' +
+    '<span class="r-edge" hidden></span>' +
     '<div class="r-hov" hidden><span class="r-hd"></span><span class="r-tip"><span class="r-tip-v"></span><span class="r-tip-g"></span></span></div>' +
-    '<span class="r-empty" hidden>No data yet</span></div><span class="r-yl is-top"></span><span class="r-yl is-bot"></span></div>';
+    '<span class="r-empty" hidden>No data yet</span></div><span class="r-yl is-top"></span><span class="r-yl is-bot"></span>' + osTemplate(k, 1000) + '</div>';
 }
 function buildLanes() {
   $('lane-list').innerHTML = KEYS.map(laneTemplate).join('');
   for (const k of KEYS) {
     const box = $('lane-' + k);
-    L[k] = { ...grabChart(box), spans: box.querySelector('.r-spans'), doses: box.querySelector('.r-doses') };
+    L[k] = { ...grabChart(box), spans: box.querySelector('.r-spans') };
   }
   const z = $('lane-z');
   L.z = { box: z, spans: z.querySelector('.r-spans'), fill: z.querySelector('.r-d-zf'), th: z.querySelector('.r-d-th'), line: z.querySelector('.r-d-z'), hov: z.querySelector('.r-hov') };
@@ -820,11 +930,10 @@ function renderDiagnose(now) {
   for (const k of KEYS) {
     const el = L[k], c = chartOf(k, span, W, H, now);
     paintChart(el, c);
-    if (!c) { syncList(el.doses, [], spanEl(), () => {}); continue; }
+    paintStrip(el.box, k, c ? c.pts : [], t0, span, W, now);
+    if (!c) continue;
     const runs = runsOf(k, t0, now);
     syncSpans(el.spans, eventSpans(runs, t0, span, el.plot.clientWidth));
-    const doses = k === 'ph' ? c.pts.filter(s => s.dose && s.t >= t0) : [];
-    syncList(el.doses, doses, spanEl(), (d, s) => { d.className = 'r-dose' + (s.dose === 'base' ? ' is-base' : ''); d.style.left = pct(fx(s.t)); });
     drawHover(el.hov, hf === null ? null : hoverAt(k, c, hf, W, H, runs, true));
   }
   // Detector: the highest robust z of the three for each packet, against the alarm threshold.
@@ -1001,6 +1110,7 @@ function blockReason(k) {
   const r = S.latest;
   if (S.client?.readyState !== WebSocket.OPEN) return HOSTED ? 'The simulated rig is starting.' : 'Not connected to the dashboard service. Is py main.py still running on this laptop?';
   if (!S.service) return 'Connecting to the dashboard service.';
+  if (S.service.mode === 'replay') return 'This is a replay of recorded data, so commands are off.';
   if (!S.lastAt) return 'Waiting for the first data from the Nano.';
   if (ageMs() >= CONFIG.COMMAND_FRESH_MS) return 'No fresh data from the Nano, so commands are off until it comes back.';
   if (!S.service.commands_available) return S.service.broker_connected === false ? 'The MQTT broker is not connected, so a command cannot reach the Nano.' : 'The gateway is offline, so a command cannot reach the Nano.';
@@ -1011,7 +1121,7 @@ const LP = {};
 function buildLoop() {
   const lane = $('loop-lane'), out = $('loop-out'), z = $('loop-z');
   LP.main = { ...grabChart(lane), doses: lane.querySelector('.r-doses') };
-  LP.out = { area: out.querySelector('.r-o-a'), line: out.querySelector('.r-o-l'), doses: out.querySelector('.r-doses'), hov: out.querySelector('.r-hov') };
+  LP.out = { area: out.querySelector('.r-o-a'), line: out.querySelector('.r-o-l'), doses: out.querySelector('.r-doses'), runs: out.querySelector('.r-os-runs'), hov: out.querySelector('.r-hov') };
   LP.z = { spans: z.querySelector('.r-spans'), fill: z.querySelector('.r-d-zf'), th: z.querySelector('.r-d-th'), line: z.querySelector('.r-d-z'), hov: z.querySelector('.r-hov') };
 }
 // A line and the area under it, broken wherever data is missing.
@@ -1037,6 +1147,9 @@ function renderLoop(now) {
   const k = S.loop, sp = SPEC[k], r = S.latest, stale = isStale(), st = stateOf(k);
   document.querySelectorAll('.r-lsw [data-loop]').forEach(b => { const on = b.dataset.loop === k; b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on)); });
   $('loop-name').textContent = sp.page;
+  $('loop-csv').disabled = S.log.length === 0;
+  $('loop-csv').setAttribute('aria-label', 'Export the ' + sp.page.toLowerCase() + ' data as CSV, ' + S.log.length + ' rows');
+  $('loop-csv-n').textContent = S.log.length.toLocaleString('en-GB') + ' rows';
   const chip = $('loop-st'); chip.textContent = st[0]; chip.className = 'r-chip ' + st[1]; chip.hidden = !st[0];
   $('loop-card').className = 'r-fp r-lcard' + (warnOf(k, st) ? ' is-warn' : '') + (st[1] === 'bad' ? ' is-bad' : '') + flashCls(k);
   const running = !!r && !!r.run[sp.sub], rk = $('loop-rk');
@@ -1105,6 +1218,7 @@ function renderLoopChart(k, now) {
   drawHover(main.hov, hm);
   // what the Nano drove: heater or motor duty, or the pH doses
   const o = LP.out, near = hf === null ? null : nearestIn(pts, t0 + hf * span);
+  syncList(o.runs, runBands(pts, SPEC[k].sub, t0, span, now), spanEl('r-os-run'), (el, b) => { el.style.left = pct(b.x0); el.style.width = pct(b.x1 - b.x0); });
   let ho = null;
   if (k === 'ph') {
     $('loop-out-n').textContent = 'Pump doses (acid, base)';
@@ -1230,11 +1344,12 @@ function submitMqtt() {
 // looks like current data or answers a command.
 function onSource(data) {
   S.connPending = false; S.connErr = ''; S.connErrField = null; S.mqDirty = false;
-  S.srcView = data.mode === 'live' ? 'live' : 'demo';
+  S.srcView = data.mode === 'live' ? 'live' : data.mode === 'replay' ? 'replay' : 'demo';
   if (data.changed) {
     Object.assign(S, { latest: null, lastAt: 0, samples: [], log: [], alerts: [], active: {}, cmds: [], pending: {}, sent: {}, msgs: {},
-      runs: {}, flash: {}, demo: { spike: false, invalid: false, paused: false }, hover: null, edit: null, ask: null, pageStartedAt: Date.now() });
-    showToast('ok', data.mode === 'live' ? 'Showing the real rig' : 'Showing the simulated rig',
+      runs: {}, flash: {}, demo: { spike: false, invalid: false, paused: false }, hover: null, edit: null, ask: null, restore: null, pageStartedAt: Date.now() });
+    if (data.mode === 'replay') showToast('ok', 'Replay of recorded data', data.note || 'Readings from the real rig, played at the speed they happened. Commands are off.');
+    else showToast('ok', data.mode === 'live' ? 'Showing the real rig' : 'Showing the simulated rig',
       data.mode === 'live' ? 'Waiting for the Nano through the MQTT broker.' : 'Nothing here reaches the real rig.');
   }
   if (!data.saved) S.connErr = 'Switched, but the choice could not be saved on this laptop, so the next start may use the old one.';
@@ -1245,7 +1360,8 @@ function renderConnection() {
   const wsOpen = S.client?.readyState === WebSocket.OPEN, r = S.latest, stale = isStale();
   $('conn-panel').hidden = !open;
   $('status-btn').setAttribute('aria-expanded', String(open));
-  const view = S.srcView || (mode === 'live' ? 'live' : 'demo');
+  const view = S.srcView || (mode === 'live' ? 'live' : mode === 'replay' ? 'replay' : 'demo');
+  document.querySelector('.r-src').hidden = mode === 'replay';
   document.querySelectorAll('[data-source]').forEach(b => {
     const on = b.dataset.source === view;
     b.classList.toggle('is-on', on); b.setAttribute('aria-checked', String(on));
@@ -1253,6 +1369,7 @@ function renderConnection() {
   });
   const clears = " Switching clears this page's charts, events and CSV log, so download the CSV first if you need it. It switches every open page on this laptop.";
   $('src-note').textContent = !sv ? 'Connecting to the dashboard service.'
+    : mode === 'replay' ? 'Playing back recorded readings at the speed they happened. Nothing here reaches the rig, and commands are off. Leave the replay below to go back.'
     : hosted && view === 'live' && mode !== 'live' ? "Enter the broker's secure WebSocket address and the topic root, then Connect. This page then reads the rig and sends commands through that broker itself. The broker must accept WebSocket connections, and anyone with this address and topic root can do the same, so keep them to the team."
     : hosted && view === 'live' ? 'Connected from this browser through the broker below: readings come in and commands go out directly, and a command counts only once the Nano answers. The address and topic root are remembered in this browser; a password never is.'
     : hosted ? 'Showing a simulated rig in your browser: nothing here reaches the real one. Choose Real rig (MQTT) to connect this page to the broker.'
@@ -1278,11 +1395,11 @@ function renderConnection() {
   }
   const m = sv && sv.mqtt, b = sv && sv.broker, where = b ? (b.url || b.host + ':' + b.port) : '';
   const mq = $('mq-conn');
-  mq.textContent = !sv ? '--' : mode !== 'live' ? 'Not used (simulated rig)'
+  mq.textContent = !sv ? '--' : mode === 'replay' ? 'Not used (replay)' : mode !== 'live' ? 'Not used (simulated rig)'
     : !m ? (sv.broker_connected ? 'Connected to ' + where : 'Not connected')
     : m.state === 'connected' ? 'Connected to ' + where : m.state === 'connecting' ? 'Connecting to ' + where + '…' : m.detail || 'Cannot reach ' + where;
   mq.className = sv && mode === 'live' && m && m.state === 'failed' ? 'is-bad' : '';
-  $('link-gateway').textContent = !sv ? '--' : mode !== 'live' ? 'Simulated' : sv.gateway === 'online' ? 'Online' : sv.gateway === 'offline' ? 'Offline' : 'Not heard from yet';
+  $('link-gateway').textContent = !sv ? '--' : mode === 'replay' ? (sv.replay && sv.replay.simulated ? 'Simulated' : 'Recorded') : mode !== 'live' ? 'Simulated' : sv.gateway === 'online' ? 'Online' : sv.gateway === 'offline' ? 'Offline' : 'Not heard from yet';
   const age = ageMs(), secs = age === null ? 0 : Math.floor(age / 1000);
   $('link-nano').textContent = !r ? 'No data yet' : 'Boot ' + r.boot_id + (stale ? ', no data for ' + secs + ' s' : ', last data ' + secs + ' s ago');
   const s = lastSample();
@@ -1294,8 +1411,52 @@ function renderConnection() {
   if ($('mq-topics').innerHTML !== html) $('mq-topics').innerHTML = html;
   // Faults to try exist only on a simulated rig.
   $('sim-faults').hidden = !(mode === 'demo' || mock);
+  renderReplay(sv);
   document.querySelectorAll('[data-demo]').forEach(bt => bt.setAttribute('aria-pressed', String(!!S.demo[{ spike: 'spike', invalid: 'invalid', pause: 'paused' }[bt.dataset.demo]])));
   $('system-status').textContent = !sv ? '' : 'Ignored duplicate or reordered packets: ' + sv.rejected_packets + (sv.error ? '. ' + sv.error : '');
+}
+
+// The replays this page can play (interface/web/replay/index.json), read once.
+function loadReplays() {
+  fetch('replay/index.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(idx => {
+    S.replays = idx && Array.isArray(idx.replays) ? idx.replays.filter(e => e && /^[0-9A-Za-z][0-9A-Za-z_-]{0,40}$/.test(e.name)) : [];
+    schedule();
+  }).catch(() => { S.replays = []; schedule(); });
+}
+function replayHref(name) {
+  const q = new URLSearchParams(location.search);
+  q.delete('replay'); q.delete('browser-rig');
+  if (name) q.set('replay', name);
+  const qs = q.toString();
+  return location.pathname + (qs ? '?' + qs : '');
+}
+function renderReplayList(sv) {
+  const list = S.replays || [], current = sv && sv.mode === 'replay' ? new URLSearchParams(location.search).get('replay') || '' : null;
+  $('replay-list').hidden = !list.length && current === null;
+  // Each replay: a link that plays it, then its readings as CSV files to download.
+  const files = e => (Array.isArray(e.files) ? e.files : []).filter(f => f && /^replay\/data\/[0-9A-Za-z][0-9A-Za-z_-]{0,60}\.csv$/.test(f.href));
+  let html = list.map(e => `<a class="r-mi" href="${esc(replayHref(e.name))}"${current === e.name ? ' aria-current="page"' : ''}><span>${esc(e.title || e.name)}</span><span class="r-mi-t">${current === e.name ? 'Playing' : 'Play'}</span></a>`
+    + (files(e).length ? `<p class="r-dl">Download CSV: ${files(e).map(f => `<a href="${esc(f.href)}" download>${esc(f.label || 'Readings')}</a>`).join(' ')}</p>` : '')).join('');
+  if (current !== null) html += `<a class="r-mi" href="${esc(replayHref(null))}"><span>Leave the replay</span><span class="r-mi-t">Back to the rig</span></a>`;
+  if ($('replay-links').innerHTML !== html) $('replay-links').innerHTML = html;
+}
+// The replay's place, pause button and moments to jump to.
+function renderReplay(sv) {
+  renderReplayList(sv);
+  const rp = sv && sv.mode === 'replay' ? sv.replay : null;
+  $('replay-box').hidden = !rp;
+  if (!rp) return;
+  $('replay-h').textContent = rp.title || 'Replay';
+  $('replay-note').textContent = sv.error ? sv.error : !rp.loaded ? 'Loading the recording.'
+    : (rp.simulated ? 'Simulated readings, scripted ' : 'Recorded ') + rp.from + ' to ' + rp.to + ' (London time). Now at ' + (rp.clock || rp.from) + ', ' + Math.floor(rp.done * 100) + ' % through'
+      + (rp.ended ? ', finished' : rp.paused ? ', paused' : '') + '.'
+      + (rp.simulated ? ' Nothing here came from the real rig.' : ' Pauses longer than ' + rp.gap_cap_s + ' s, while the controller was off or being uploaded, are shortened.');
+  $('replay-note').className = sv.error ? 'r-err' : 'r-note';
+  $('replay-pause').hidden = !rp.loaded;
+  $('replay-pause').textContent = rp.ended ? 'Play again from the start' : rp.paused ? 'Play' : 'Pause';
+  $('replay-jump').hidden = !rp.loaded;
+  const html = rp.marks.map((m, i) => `<button type="button" class="r-mi" data-replay-mark="${i}"><span>${esc(m.label)}</span><span class="r-mi-t">${esc(m.clock)}</span></button>`).join('');
+  if ($('replay-marks').innerHTML !== html) $('replay-marks').innerHTML = html;
 }
 
 // ---------- header, strip, alerts and toast ----------
@@ -1310,6 +1471,9 @@ function renderHeader() {
   else if (waiting) { mode = stale ? 'No data' : 'Waiting'; ageText = stale ? 'no packet after ' + secs + ' s' : 'for the first packet'; }
   // A fresh link stays quiet; the age appears once a packet is late enough to matter.
   else { mode = S.service?.mode === 'mock' ? 'Mock rig' : demo ? 'Simulated' : 'Live'; ageText = secs >= 2 ? secs + ' s ago' : ''; }
+  // A replay names the recorded time it has reached instead of the age of the last packet.
+  const rp = wsOpen && S.service?.mode === 'replay' ? S.service.replay : null;
+  if (rp) { mode = 'Replay'; ageText = rp.clock ? rp.clock + (rp.ended ? ', finished' : rp.paused ? ', paused' : '') : rp.loaded ? '' : 'loading'; }
   $('mode').textContent = mode; $('age').textContent = ageText; $('age').hidden = !ageText;
   $('status-btn').className = 'r-status' + (!wsOpen || stale ? ' is-bad' : waiting ? ' is-wait' : '') + (S.layer === 'conn' ? ' is-open' : '');
   $('status-btn').setAttribute('aria-label', mode + (ageText ? ', ' + ageText : '') + '. Connection: real or simulated rig, and MQTT');
@@ -1565,6 +1729,7 @@ function start() {
     $('set-share-h').nextElementSibling.textContent = 'In this online demo, changes apply to this browser tab and are forgotten when you close it. On the laptop running the dashboard they are saved and shared with every open page.';
   }
   wireSettingsAndCal();
+  loadReplays();
   document.addEventListener('click', event => {
     const t = event.target.closest('button');
     if (!t) return;
@@ -1579,6 +1744,9 @@ function start() {
       if (S.latest) sendCommand({ action: S.latest.run[t.dataset.run] ? 'idle' : 'start', target: t.dataset.run });
     } else if (t.dataset.demo) {
       if (CONFIG.FAKE_DATA && S.client?.readyState === WebSocket.OPEN) S.client.send(JSON.stringify({ kind: 'demo', action: t.dataset.demo }));
+    } else if (t.dataset.replayMark || t.id === 'replay-pause') {
+      if (S.service?.mode === 'replay' && S.client?.readyState === WebSocket.OPEN)
+        S.client.send(JSON.stringify(t.id === 'replay-pause' ? { kind: 'replay', action: 'pause' } : { kind: 'replay', action: 'jump', mark: Number(t.dataset.replayMark) }));
     } else if (t.dataset.range) { S.range = Number(t.dataset.range); S.hover = null; schedule(); }
     else if (t.dataset.logf) { S.logFilter = t.dataset.logf; schedule(); }
     else if (t.dataset.lrange) { S.loopRange = Number(t.dataset.lrange); S.hover = null; schedule(); }
@@ -1623,6 +1791,7 @@ function start() {
   $('drawer-close').addEventListener('click', closeLayer);
   $('drawer-scrim').addEventListener('click', closeLayer);
   $('csv-btn').addEventListener('click', startDownload);
+  $('loop-csv').addEventListener('click', () => downloadLoopCSV(S.loop));
   $('toast-close').addEventListener('click', () => { S.toast = null; schedule(); });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;

@@ -490,6 +490,15 @@ code { font-family: var(--fm); font-size: .92em; }
 .r-lane.is-tall { height: 200px; }
 .r-lane.is-mid { height: 64px; }
 .r-o-a { fill: rgba(13, 17, 23, .07); }
+/* The strip under a chart: green while the loop runs, the output's duty, pH doses. */
+.r-chart.has-os .r-plot, .r-lane.has-os .r-plot { bottom: 22px; }
+.r-chart.has-os .r-yl.is-bot, .r-lane.has-os .r-yl.is-bot { bottom: 15px; }
+.r-os { position: absolute; left: 0; right: 48px; bottom: 0; height: 16px; background: var(--sunk); border-radius: 2px; overflow: hidden; pointer-events: none; }
+.r-os > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.r-os-runs { position: absolute; inset: 0; pointer-events: none; }
+.r-os-run { position: absolute; top: 0; bottom: 0; background: rgba(24, 138, 90, .16); box-shadow: inset 0 2px 0 var(--green); }
+.r-os .r-dose { height: 100%; }
+.r-os-n { position: absolute; right: 0; bottom: 1px; width: 42px; font-family: var(--fm); font-size: 10.5px; line-height: 14px; color: var(--muted); pointer-events: none; }
 .r-o-l { stroke: var(--ink-2); stroke-width: 1.5; fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .r-dose.is-tall { top: 18%; height: 82%; width: 3px; margin-left: -1.5px; }
 .r-bud { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 14px; font-size: 13px; }
@@ -532,6 +541,14 @@ code { font-family: var(--fm); font-size: .92em; }
 .r-cbody .r-row dd.is-bad { color: var(--red-ink); font-weight: 500; text-align: right; }
 .r-faults { display: grid; gap: 2px; padding-top: 12px; border-top: 1px solid var(--line); }
 .r-faults .r-h2 { font-size: 14px; margin-bottom: 4px; }
+.r-replay .r-note { margin: 0 0 6px; }
+.r-replay-a { display: flex; gap: 8px; margin-bottom: 4px; }
+.r-mi-t { font-family: var(--fm); font-size: 12px; color: var(--muted); flex: none; }
+a.r-mi { color: var(--ink); text-decoration: none; }
+#replay-marks .r-mi, #replay-links .r-mi { height: auto; min-height: 36px; padding-top: 7px; padding-bottom: 7px; line-height: 1.35; }
+a.r-mi[aria-current="page"] { font-weight: 600; }
+.r-dl { margin: 0 0 8px; padding: 0 8px; font-size: 13px; color: var(--muted); }
+.r-dl a { color: var(--ink); margin-right: 10px; white-space: nowrap; }
 
 /* ---------- Operate: controls for all three loops, above the loops ---------- */
 .r-ops { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }

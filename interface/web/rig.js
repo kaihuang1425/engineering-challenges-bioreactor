@@ -585,6 +585,102 @@
     stop() { this.stopped = true; clearInterval(this.timer); }
   }
 
+  // ---------- a replay of recorded real-rig data, at the speed it happened ----------
+  // Plays a file that tools/build_replay.py wrote from the dashboard's CSV log. It reaches nothing: commands are off,
+  // and the fault detector runs on the recorded readings as it would have live. Pauses longer than the file's gap cap
+  // (the controller off or being uploaded) were shortened when the file was built.
+  const REPLAY_NAME = /^[0-9A-Za-z][0-9A-Za-z_-]{0,40}$/;
+  const LEAD_MS = 20000; // a jump starts this long before the moment, so the change is seen happening
+  const londonClock = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false, timeZone: 'Europe/London' });
+  class ReplayEngine {
+    constructor(svc, name) {
+      this.svc = svc; this.detector = new Detector(); this.detector.configure(svc.settings);
+      this.doc = null; this.i = 0; this.base = 0; this.at = null; this.paused = false; this.pausedAt = 0; this.ended = false;
+      this.error = null; this.lastSample = null; this.marks = []; this.shift = null;
+      this.load(name);
+      this.timer = setInterval(() => this.tick(), 200);
+    }
+    async load(name) {
+      try {
+        if (!name) {
+          const res = await fetch('replay/index.json', { cache: 'no-store' });
+          if (!res.ok) throw new Error('no replay files are listed (replay/index.json)');
+          name = (await res.json()).latest;
+        }
+        if (!REPLAY_NAME.test(name || '')) throw new Error('no replay is called that');
+        const res = await fetch('replay/' + name + '.json', { cache: 'no-store' });
+        if (!res.ok) throw new Error('replay/' + name + '.json was not found');
+        const doc = await res.json();
+        if (doc.v !== 1 || !Array.isArray(doc.rows) || !doc.rows.length || !Array.isArray(doc.marks)) throw new Error('that file is not a replay');
+        if (this.stopped) return;
+        this.doc = doc;
+        const start = Date.parse(doc.start_utc);
+        this.marks = doc.marks.filter(m => doc.rows[m.i]).map(m => ({ label: String(m.label), clock: londonClock(start + doc.rows[m.i][1]) }));
+        this.restart(0, '');
+      } catch (e) {
+        // fetch() of a local file fails when the page is opened straight from the folder.
+        this.error = 'The replay could not load: ' + (location.protocol === 'file:' ? 'open the dashboard through python main.py, not from the folder' : e.message) + '.';
+      }
+      this.svc.emit(this.status());
+    }
+    fresh(seconds) { return this.lastSample !== null && now() - this.lastSample < seconds; }
+    status() {
+      const d = this.doc;
+      return { kind: 'status', mode: 'replay', hosted: true, broker_connected: false, gateway: 'online', controller_fresh: this.fresh(5),
+        age_s: this.lastSample === null ? null : now() - this.lastSample, commands_available: false,
+        broker: { url: '', username: '' }, topic_root: ROOT, mqtt: { state: 'off', detail: '' },
+        detector: 'running (advisory)', error: this.error, rejected_packets: 0, topics: TOPICS,
+        replay: { loaded: !!d, title: d ? String(d.title || d.name) : '', simulated: !!(d && d.simulated), from: d ? londonClock(Date.parse(d.start_utc)) : null,
+          to: d ? londonClock(Date.parse(d.end_utc)) : null, gap_cap_s: d ? d.gap_cap_s : null,
+          clock: d && this.at !== null ? londonClock(Date.parse(d.start_utc) + this.at) : null,
+          done: d ? this.i / d.rows.length : 0, paused: this.paused, ended: this.ended, marks: this.marks, shift_ms: this.shift } };
+    }
+    tick() {
+      const d = this.doc;
+      if (d && !this.paused && !this.ended) {
+        const played = Date.now() - this.base;
+        while (this.i < d.rows.length && d.rows[this.i][0] <= played) {
+          const [, at, fields] = d.rows[this.i];
+          const data = { v: 1, type: 'telemetry', device_id: 'group31-nano', simulation: false, ...fields };
+          this.at = at; this.lastSample = now(); this.i += 1;
+          this.shift = Date.parse(d.start_utc) + at - Date.now(); // how far the recording is behind the clock now
+          this.svc.emit({ kind: 'mqtt', topic: TOPICS.telemetry, text: JSON.stringify(data) });
+          this.svc.alerts(this.detector.consume(data), TOPICS.alerts);
+          this.svc.emit({ kind: 'detector', boot_id: data.boot_id, seq: data.seq, channels: this.detector.assessment });
+        }
+        if (this.i >= d.rows.length) this.ended = true;
+      }
+      this.svc.alerts(this.detector.tick(), TOPICS.alerts);
+      this.svc.emit(this.status());
+    }
+    // Start playing from row i with a cleared page, as if the dashboard had just been opened then.
+    restart(i, note) {
+      this.detector = new Detector(); this.detector.configure(this.svc.settings);
+      this.svc.emit({ kind: 'source', mode: 'replay', changed: true, saved: true, note });
+      this.i = i; this.at = null; this.lastSample = null; this.paused = false; this.ended = false;
+      this.base = Date.now() - this.doc.rows[i][0];
+    }
+    handle(request) {
+      if (request.kind !== 'replay') throw new Error('This is a replay of recorded data, so commands are off.');
+      const d = this.doc;
+      if (!d) return;
+      if (request.action === 'pause') {
+        if (this.ended) return this.restart(0, 'Playing again from the start.');
+        if (this.paused) { this.base += Date.now() - this.pausedAt; this.paused = false; }
+        else { this.pausedAt = Date.now(); this.paused = true; }
+      } else if (request.action === 'jump') {
+        const m = d.marks[request.mark];
+        if (!m || !d.rows[m.i]) throw new Error('No such moment in the replay.');
+        const from = d.rows[m.i][0] - LEAD_MS;
+        let i = m.i;
+        while (i > 0 && d.rows[i - 1][0] >= from) i -= 1;
+        this.restart(i, 'From ' + londonClock(Date.parse(d.start_utc) + d.rows[i][1]) + ', just before: ' + m.label + ' (' + this.marks[request.mark].clock + ').');
+      } else throw new Error('Unknown replay action');
+      this.svc.emit(this.status());
+    }
+    stop() { this.stopped = true; clearInterval(this.timer); }
+  }
+
   // ---------- the stand-in for the laptop service ----------
   // The Connection panel's choice (and the broker address, topic root and username) is remembered in this browser.
   // A password is never stored: it stays in this tab until it closes.
@@ -600,7 +696,9 @@
         this.emit(this.settingsMessage());
         this.emit({ kind: 'calibration', values: { ...CAL }, file: 'calibration.h (built into this page)' });
         const s = this.saved;
-        this.start(s.source === 'live' && s.url ? { source: 'live', url: s.url, root: s.root || ROOT, username: s.username || '', password: '' } : { source: 'demo' });
+        const replay = new URLSearchParams(location.search);
+        this.start(replay.has('replay') ? { source: 'replay', name: replay.get('replay') || '' }
+          : s.source === 'live' && s.url ? { source: 'live', url: s.url, root: s.root || ROOT, username: s.username || '', password: '' } : { source: 'demo' });
         this.emit(this.engine.status());
       }, 60);
     }
@@ -608,7 +706,7 @@
     alerts(list, topic) { for (const a of list) this.emit({ kind: 'mqtt', topic, text: JSON.stringify(a) }); }
     start(cfg) {
       if (this.engine) this.engine.stop();
-      this.engine = cfg.source === 'live' ? new BridgeEngine(this, cfg) : new RigEngine(this);
+      this.engine = cfg.source === 'live' ? new BridgeEngine(this, cfg) : cfg.source === 'replay' ? new ReplayEngine(this, cfg.name) : new RigEngine(this);
     }
     settingsMessage() {
       return { kind: 'settings', values: { ...this.settings }, updated: this.updated, defaults: defaults(),

@@ -191,6 +191,7 @@
             <button type="button" class="r-seg-b" data-lrange="900" aria-pressed="false">15 min</button>
           </div>
           <span class="r-hint">Hover or tap to read any moment.</span>
+          <button type="button" class="r-btn" id="loop-csv" disabled>Export CSV<span class="r-btn-n" id="loop-csv-n">0 rows</span></button>
         </div>
         <div class="r-lanes" id="loop-lanes">
           <div class="r-lane is-tall" id="loop-lane">
@@ -200,7 +201,7 @@
           </div>
           <div class="r-lane is-mid" id="loop-out">
             <span class="r-lane-n" id="loop-out-n"></span>
-            <div class="r-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="r-o-a"></path><path class="r-o-l"></path></svg><div class="r-doses"></div><div class="r-hov" hidden><span class="r-hd"></span><span class="r-tip"><span class="r-tip-v"></span><span class="r-tip-g"></span></span></div></div>
+            <div class="r-plot"><div class="r-os-runs"></div><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="r-o-a"></path><path class="r-o-l"></path></svg><div class="r-doses"></div><div class="r-hov" hidden><span class="r-hd"></span><span class="r-tip"><span class="r-tip-v"></span><span class="r-tip-g"></span></span></div></div>
             <span class="r-yl is-top" id="loop-out-top"></span><span class="r-yl is-bot" id="loop-out-bot"></span>
           </div>
           <div class="r-lane is-short" id="loop-z">
@@ -364,6 +365,18 @@
       <button type="button" class="r-mi" data-demo="spike" aria-pressed="false">Temperature spike<span class="r-mi-s" aria-hidden="true"></span></button>
       <button type="button" class="r-mi" data-demo="invalid" aria-pressed="false">Invalid pH reading<span class="r-mi-s" aria-hidden="true"></span></button>
       <button type="button" class="r-mi" data-demo="pause" aria-pressed="false">Pause telemetry<span class="r-mi-s" aria-hidden="true"></span></button>
+    </section>
+    <section class="r-faults r-replay" id="replay-box" aria-labelledby="replay-h" hidden>
+      <h3 class="r-h2" id="replay-h">Replay</h3>
+      <p class="r-note" id="replay-note" role="status"></p>
+      <div class="r-replay-a"><button type="button" class="r-btn" id="replay-pause" hidden>Pause</button></div>
+      <p class="r-fine" id="replay-jump" hidden>Jump to a moment. Playing starts 20 s before it, with the charts cleared.</p>
+      <div id="replay-marks"></div>
+    </section>
+    <section class="r-faults" id="replay-list" aria-labelledby="replay-list-h" hidden>
+      <h3 class="r-h2" id="replay-list-h">Replays to practise with</h3>
+      <p class="r-note">Plays recorded or scripted data in this page at the speed it happened. Nothing reaches the rig, and commands are off.</p>
+      <div id="replay-links"></div>
     </section>
     <p class="r-fine" id="system-status"></p>
     <p class="r-fine">The Nano owns the limits and interlocks, and keeps control if this laptop disconnects. A command counts only once the Nano acknowledges it.</p>
