@@ -194,11 +194,15 @@ function addAlert(a) {
 }
 
 // A plain title for each detector code; the detector's own message stays underneath.
+const NO_RESPONSE = { temp: ['Heater has no effect', 'Heater alarm cleared'], ph: ['Doses have no effect', 'Dosing alarm cleared'] };
 function alertTitle(a) {
   const p = a.code.split(':');
   const rec = a.level === 'recovery';
+  if (p[0] === 'anomaly' && SPEC[p[1]] && rec && /new normal/.test(a.message)) return SPEC[p[1]].name + ' steady at a new level';
   if (p[0] === 'anomaly' && SPEC[p[1]]) return SPEC[p[1]].name + (rec ? ' back to normal' : ' anomaly');
   if (p[0] === 'invalid' && SPEC[p[1]]) return SPEC[p[1]].sensor + (rec ? ' reading again' : ' invalid');
+  if (p[0] === 'stuck' && SPEC[p[1]]) return SPEC[p[1]].sensor + (rec ? ' stuck alarm cleared' : ' reading stuck');
+  if (p[0] === 'no_response' && NO_RESPONSE[p[1]]) return NO_RESPONSE[p[1]][rec ? 1 : 0];
   if (p[0] === 'telemetry_stale') return rec ? 'Data flowing again' : 'No data from the rig';
   if (p[0] === 'hardware') return (GROUP_NAME[p[1]] || p[1]) + ' ' + (FAULT_TEXT[p[2]] || p[2] || 'fault').toLowerCase() + (rec ? ' cleared' : '');
   return rec ? 'Recovered' : 'Alert';
@@ -414,9 +418,11 @@ function stateOf(k) {
   const f = (r.faults && r.faults[sp.grp]) || [];
   if (f.length) return [FAULT_TEXT[f[0]] || f[0], 'bad'];
   if (r[k] === null) return ['Sensor invalid', 'bad'];
+  if (S.active['stuck:' + k]) return ['Reading stuck', 'bad'];
   if (!r.configured[sp.sub]) return ['Not commissioned', 'line'];
   if (!r.run[sp.sub]) return ['Idle', 'quiet'];
   if (k === 'ph' && !r.mixing) return ['Waits for stirring', 'quiet'];
+  if (S.active['no_response:' + k]) return [NO_RESPONSE[k][0], 'bad'];
   if (S.active['anomaly:' + k]) return ['Anomaly', 'bad'];
   const tg = r['sp_' + k];
   if (tg !== null && r[k] > tg + sp.tol) return ['High', 'warn'];

@@ -204,6 +204,15 @@
   const KEYS = ['temp', 'ph', 'rpm'];
   const NAMES = { temp: 'temperature', ph: 'pH', rpm: 'stirring' };
   const NOISE_FLOOR = { temp: 0.10, ph: 0.02, rpm: 5.0 };
+  const RUN_KEY = { temp: 'heat', ph: 'ph', rpm: 'stir' };
+  // The 10 Dec checks, the same numbers as fault_detector.py: an alarm whose reading holds steady at a new level
+  // takes it as normal; a reading identical for 30 s is stuck; heating and dosing with no effect are reported.
+  // The stuck and dosing checks skip simulated telemetry (no sensor noise, and its pH barely moves per dose).
+  const ACCEPT_S = 60, STEADY_N = 20, FLAT_S = 30, HEAT_NR_S = 120, HEAT_NR_DUTY = 0.4, HEAT_NR_RISE = 0.3, HEAT_NR_GAP = 0.5;
+  const DOSE_NR_COUNT = 3, DOSE_NR_MOVE = 0.03, DOSE_NR_SPAN_S = 300, DOSE_NR_CLEAR = 2, DOSE_GAP_S = 2, PH_MEDIAN_N = 5;
+  // A pH move the way the latest dose pushes, within DOSE_EXPECT_S of it and no larger than DOSE_EXPECT_MAX, is the
+  // loop working: learned, not alarmed (the 30 s baseline otherwise lags a dose or two behind).
+  const DOSE_EXPECT_S = 30, DOSE_EXPECT_MAX = 0.2;
   const median = xs => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const pyNum = v => Number.isInteger(v) ? v.toFixed(1) : String(v); // how Python prints a float such as 3.5 or 4.0
   class Detector {
@@ -211,10 +220,14 @@
       this.window = 30; this.warmup = 10; this.threshold = 3.5; this.sustain = 3;
       this.baselines = { temp: [], ph: [], rpm: [] }; this.since = {}; this.active = new Map(); this.signature = {};
       this.boot = null; this.lastPacketAt = null; this.started = now(); this.assessment = {};
+      this.held = { temp: [], ph: [], rpm: [] }; this.previous = {}; this.resetChecks();
     }
     configure(v) {
       this.threshold = v.det_threshold; this.sustain = v.det_sustain_s; this.warmup = v.det_warmup;
-      if (v.det_window !== this.window) { this.window = v.det_window; for (const k of KEYS) this.baselines[k] = this.baselines[k].slice(-this.window); }
+      if (v.det_window !== this.window) {
+        this.window = v.det_window;
+        for (const k of KEYS) { this.baselines[k] = this.baselines[k].slice(-this.window); this.held[k] = this.held[k].slice(-this.window); }
+      }
     }
     transition(code, active, subsystem, message) {
       if (active === this.active.has(code)) return [];
@@ -229,11 +242,16 @@
       if (this.boot !== data.boot_id) {
         for (const [code, sub] of [...this.active]) alerts = alerts.concat(this.transition(code, false, sub, 'Previous boot observation ended; assessing new boot'));
         this.boot = data.boot_id; this.baselines = { temp: [], ph: [], rpm: [] }; this.signature = {}; this.since = {};
+        this.previous = {}; this.resetChecks();
       }
       if (this.lastPacketAt !== null && t - this.lastPacketAt >= 5) {
         // An unobserved interval isn't evidence of a sustained anomaly; healthy channels relearn after a gap.
         this.since = {};
-        for (const k of KEYS) if (!this.active.has('anomaly:' + k)) this.baselines[k] = [];
+        for (const k of KEYS) {
+          this.held[k] = [];
+          if (!this.active.has('anomaly:' + k)) { this.baselines[k] = []; delete this.previous[k]; }
+        }
+        this.resetChecks();
       }
       this.lastPacketAt = t;
       alerts = alerts.concat(this.transition('telemetry_stale', false, 'communications', 'Fresh telemetry received'));
@@ -244,32 +262,48 @@
         alerts = alerts.concat(this.transition(code, true, sub, 'Nano reports ' + f));
       }
       for (const [code, sub] of [...this.active]) if (code.startsWith('hardware:') && !hardware.has(code)) alerts = alerts.concat(this.transition(code, false, sub, 'Nano fault cleared'));
+      const simulated = !!data.simulation;
+      alerts = alerts.concat(this.heating(data, t), this.dosing(data, t, simulated));
       for (const k of KEYS) {
-        const sub = NAMES[k], runKey = { temp: 'heat', ph: 'ph', rpm: 'stir' }[k];
+        const sub = NAMES[k], runKey = RUN_KEY[k];
         alerts = alerts.concat(this.transition('invalid:' + k, !data.valid[k], sub, 'Sensor reading invalid'));
+        alerts = alerts.concat(this.stuck(k, data, t, simulated));
         const sig = JSON.stringify([data['sp_' + k], data.run[runKey], k === 'rpm' ? data.stir_mode : '']);
         if (this.signature[k] !== sig) {
-          this.baselines[k] = []; delete this.since[k]; this.signature[k] = sig;
+          this.baselines[k] = []; delete this.since[k]; this.signature[k] = sig; this.held[k] = []; delete this.previous[k];
           alerts = alerts.concat(this.transition('anomaly:' + k, false, sub, 'Operating target changed; rebuilding baseline'));
         }
         if (!data.valid[k]) {
-          delete this.since[k]; this.baselines[k] = [];
+          delete this.since[k]; this.baselines[k] = []; this.held[k] = []; delete this.previous[k];
           alerts = alerts.concat(this.transition('anomaly:' + k, false, sub, 'Statistical assessment suspended while sensor invalid'));
           this.assessment[k] = { state: 'invalid', score: null };
           continue;
         }
-        const value = data[k] - (data['sp_' + k] || 0), base = this.baselines[k];
+        const value = data[k] - (data['sp_' + k] || 0);
+        let base = this.baselines[k];
         if (base.length < this.warmup) { base.push(value); if (base.length > this.window) base.shift(); this.assessment[k] = { state: 'learning', score: null }; continue; }
         const centre = median(base), mad = median(base.map(v => Math.abs(v - centre)));
         const score = Math.abs(value - centre) / Math.max(1.4826 * mad, NOISE_FLOOR[k]);
-        let state;
-        if (score > this.threshold) {
+        let state, anomaly = score > this.threshold;
+        if (anomaly && k in this.previous && this.fits(value, this.previous[k], k)) {
+          // Back at the level from before an accepted shift: that level is normal again.
+          base = this.baselines[k] = this.previous[k]; delete this.previous[k]; anomaly = false;
+        }
+        if (anomaly && k === 'ph' && this.dosedToward(value - centre, t)) anomaly = false;
+        if (anomaly) {
           if (!(k in this.since)) this.since[k] = t;
-          if (t - this.since[k] >= this.sustain)
-            alerts = alerts.concat(this.transition('anomaly:' + k, true, sub, `Robust residual z=${score.toFixed(1)} exceeds ${pyNum(this.threshold)} for ${this.sustain} s`));
-          state = this.active.has('anomaly:' + k) ? 'alarm' : 'suspect';
+          const held = this.held[k]; held.push(value); if (held.length > this.window) held.shift();
+          if (this.active.has('anomaly:' + k) && t - this.since[k] >= ACCEPT_S && this.steady(held, k)) {
+            this.previous[k] = base.slice(); this.baselines[k] = held.slice(); this.held[k] = []; delete this.since[k];
+            alerts = alerts.concat(this.transition('anomaly:' + k, false, sub, `Reading steady at a new level for ${ACCEPT_S} s; taken as the new normal`));
+            state = 'ok';
+          } else {
+            if (t - this.since[k] >= this.sustain)
+              alerts = alerts.concat(this.transition('anomaly:' + k, true, sub, `Robust residual z=${score.toFixed(1)} exceeds ${pyNum(this.threshold)} for ${this.sustain} s`));
+            state = this.active.has('anomaly:' + k) ? 'alarm' : 'suspect';
+          }
         } else {
-          delete this.since[k];
+          delete this.since[k]; this.held[k] = [];
           base.push(value); if (base.length > this.window) base.shift();
           alerts = alerts.concat(this.transition('anomaly:' + k, false, sub, 'Measurement returned to baseline'));
           state = 'ok';
@@ -277,6 +311,92 @@
         this.assessment[k] = { state, score: round(score, 2) };
       }
       return alerts;
+    }
+    dosedToward(shift, t) { // a shift the latest dose's way, soon after it and small enough; never during an alarm
+      if (this.active.has('anomaly:ph')) return false;
+      let last = null;
+      for (const [pump, at] of Object.entries(this.doseAt)) if (!last || at > last[0] || (at === last[0] && pump > last[1])) last = [at, pump];
+      if (!last) return false;
+      const push = last[1] === 'acid' ? -shift : shift;
+      return t - last[0] <= DOSE_EXPECT_S && push > 0 && push <= DOSE_EXPECT_MAX;
+    }
+    fits(value, ref, k) { // within the threshold of a baseline's robust spread
+      const c = median(ref), scale = Math.max(1.4826 * median(ref.map(v => Math.abs(v - c))), NOISE_FLOOR[k]);
+      return Math.abs(value - c) / scale <= this.threshold;
+    }
+    steady(held, k) { // the latest STEADY_N anomalous readings sit at one level: no outliers and no ramp
+      if (held.length < STEADY_N) return false;
+      const recent = held.slice(-STEADY_N), half = STEADY_N >> 1;
+      if (Math.abs(median(recent.slice(half)) - median(recent.slice(0, half))) > 2 * NOISE_FLOOR[k]) return false;
+      return recent.every(v => this.fits(v, recent, k));
+    }
+    resetChecks() {
+      this.flat = {}; this.heat = []; this.heatSig = null; this.phRecent = []; this.doses = []; this.doseCounters = null; this.doseAt = {};
+    }
+    stuck(k, data, t, simulated) { // a working sensor always varies a little; stirring is judged only while it runs
+      const v = data[k];
+      if (simulated || !data.valid[k] || v === null || v === undefined || (k === 'rpm' && !data.run.stir)) {
+        delete this.flat[k];
+        return this.transition('stuck:' + k, false, NAMES[k], 'Reading changing again');
+      }
+      let held = this.flat[k];
+      if (!held || held[0] !== v) held = this.flat[k] = [v, t];
+      return this.transition('stuck:' + k, t - held[1] >= FLAT_S, NAMES[k], `Reading has not changed for ${FLAT_S} s; a working sensor always varies a little`);
+    }
+    heating(data, t) { // heater averaging HEAT_NR_DUTY+ for HEAT_NR_S, HEAT_NR_GAP below target throughout, must raise it HEAT_NR_RISE
+      const sig = JSON.stringify([data.sp_temp, data.run.heat]), ok = data.valid.temp && data.temp !== null;
+      if (sig !== this.heatSig || !ok) { this.heat = []; this.heatSig = sig; }
+      if (data.run.heat && ok) this.heat.push([t, data.temp, data.heater]);
+      while (this.heat.length > 1 && this.heat[1][0] <= t - HEAT_NR_S) this.heat.shift();
+      if (!this.heat.length || t - this.heat[0][0] < HEAT_NR_S - 0.5) return this.transition('no_response:temp', false, NAMES.temp, 'Heating check restarted');
+      const start = this.heat[0][0], sp = data.sp_temp;
+      if (sp === null || sp === undefined || Math.min(...this.heat.map(h => sp - h[1])) < HEAT_NR_GAP)
+        return this.transition('no_response:temp', false, NAMES.temp, `Temperature within ${pyNum(HEAT_NR_GAP)} °C of its target`);
+      const duty = this.heat.reduce((sum, h) => sum + h[2], 0) / this.heat.length;
+      const before = median(this.heat.filter(h => h[0] <= start + 10).map(h => h[1])), after = median(this.heat.filter(h => h[0] >= t - 10).map(h => h[1]));
+      const rise = after - before;
+      if (duty < HEAT_NR_DUTY) return this.transition('no_response:temp', false, NAMES.temp, `Heater below ${(HEAT_NR_DUTY * 100).toFixed(0)} % on average`);
+      if (rise >= HEAT_NR_RISE) return this.transition('no_response:temp', false, NAMES.temp, 'Temperature rising with the heater');
+      return this.transition('no_response:temp', true, NAMES.temp,
+        `Heater averaged ${(duty * 100).toFixed(0)} % for ${HEAT_NR_S / 60} min but the temperature only went from ${before.toFixed(2)} to ${after.toFixed(2)} °C. Check the heater and its supply`);
+    }
+    dosing(data, t, simulated) { // DOSE_NR_COUNT doses from one pump must move pH DOSE_NR_MOVE the way it pushes
+      const ok = data.valid.ph && data.ph !== null;
+      let alerts = [];
+      if (simulated || !ok) { this.doses = []; alerts = this.transition('no_response:ph', false, NAMES.ph, 'Dosing check restarted'); }
+      const counters = [data.acid_ms, data.base_ms];
+      let pump = null;
+      if (this.doseCounters) { if (counters[0] > this.doseCounters[0]) pump = 'acid'; else if (counters[1] > this.doseCounters[1]) pump = 'base'; }
+      this.doseCounters = counters;
+      if (pump && !simulated && ok && this.phRecent.length && t - (pump in this.doseAt ? this.doseAt[pump] : -Infinity) > DOSE_GAP_S) {
+        // A target change or a loop restart doesn't refill a bottle, so neither resets the count.
+        this.doses = this.doses.filter(d => d[0] === pump && t - d[2] <= DOSE_NR_SPAN_S);
+        this.doses.push([pump, median(this.phRecent), t]);
+        if (this.doses.length >= DOSE_NR_COUNT) {
+          const first = this.doses[this.doses.length - DOSE_NR_COUNT][1], latest = this.doses[this.doses.length - 1][1];
+          const moved = pump === 'acid' ? first - latest : latest - first, bad = moved < DOSE_NR_MOVE;
+          alerts = alerts.concat(this.transition('no_response:ph', bad, NAMES.ph, bad
+            ? `pH went from ${first.toFixed(2)} to ${latest.toFixed(2)} over the last ${DOSE_NR_COUNT} ${pump} doses; ${pump} should ${pump === 'acid' ? 'lower' : 'raise'} it by at least ${DOSE_NR_MOVE}. Check the bottle and tubing`
+            : 'pH responding to doses'));
+        }
+      }
+      if (pump) this.doseAt[pump] = t;
+      if (ok) { this.phRecent.push(data.ph); if (this.phRecent.length > PH_MEDIAN_N) this.phRecent.shift(); }
+      if (this.active.has('no_response:ph')) alerts = alerts.concat(this.dosingCleared(t));
+      return alerts;
+    }
+    dosingCleared(t) { // pH moved DOSE_NR_CLEAR x DOSE_NR_MOVE the pump's way (a refilled bottle), or no dose for DOSE_NR_SPAN_S
+      if (!this.doses.length) return this.transition('no_response:ph', false, NAMES.ph, 'Dosing check restarted');
+      if (t - this.doses[this.doses.length - 1][2] > DOSE_NR_SPAN_S) {
+        this.doses = [];
+        return this.transition('no_response:ph', false, NAMES.ph, `No dose for ${DOSE_NR_SPAN_S / 60} min; dosing check restarted`);
+      }
+      if (!this.phRecent.length) return [];
+      const pump = this.doses[this.doses.length - 1][0], first = this.doses[Math.max(0, this.doses.length - DOSE_NR_COUNT)][1];
+      const latest = median(this.phRecent), moved = pump === 'acid' ? first - latest : latest - first;
+      if (moved < DOSE_NR_CLEAR * DOSE_NR_MOVE) return [];
+      this.doses = [];
+      return this.transition('no_response:ph', false, NAMES.ph, 'pH responding to doses');
     }
     tick() {
       const t = now(), stale = t - (this.lastPacketAt === null ? this.started : this.lastPacketAt) >= 5;

@@ -226,4 +226,152 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(self.sample()[0]['level'], 'recovery')
 
 
+
+class DetectorCheckTests(unittest.TestCase):
+    """The 10 Dec additions: a steady new level clears an alarm, stuck readings, heating and dosing with no effect."""
+    def setUp(self):
+        self.clock = Clock()
+        self.detector = FaultDetector(self.clock)
+        self.data = DemoBioreactor(self.clock).sample()
+        self.data.pop('simulation')  # the stuck and dosing checks skip simulated telemetry
+        self.data.update(temp=30, ph=5, rpm=0)
+        self.n = 0
+
+    def sample(self, **changes):
+        self.clock.advance()
+        self.n += 1
+        self.data.update(changes)
+        self.data['seq'] += 1
+        return self.detector.consume(deepcopy(self.data))
+
+    def codes(self, events, active=True):
+        return [e['code'] for e in events if e['active'] == active]
+
+    def jitter(self, base, size=0.002):
+        return base + (size if self.n % 2 else 0)
+
+    def test_steady_new_level_becomes_normal_and_old_level_is_normal_again(self):
+        for _ in range(10): self.sample(temp=self.jitter(30))
+        raised, cleared = [], []
+        for _ in range(80):
+            events = self.sample(temp=self.jitter(31))
+            raised += self.codes(events); cleared += [e for e in events if e['code'] == 'anomaly:temp' and not e['active']]
+        self.assertIn('anomaly:temp', raised)
+        self.assertEqual(len(cleared), 1)
+        self.assertIn('taken as the new normal', cleared[0]['message'])
+        for _ in range(10): self.assertNotIn('anomaly:temp', self.codes(self.sample(temp=self.jitter(30))))
+        self.assertNotIn('anomaly:temp', self.detector.active)
+
+    def test_ramp_is_not_taken_as_a_steady_level(self):
+        for _ in range(10): self.sample(temp=self.jitter(30))
+        for i in range(90): self.sample(temp=31 + 0.03 * i)
+        self.assertIn('anomaly:temp', self.detector.active)
+
+    def test_stuck_reading_alarms_after_30_s_and_clears_when_it_moves(self):
+        events = []
+        for _ in range(29): events += self.sample()
+        self.assertNotIn('stuck:temp', self.codes(events))
+        events = self.sample() + self.sample()
+        self.assertIn('stuck:temp', self.codes(events))
+        self.assertIn('stuck:ph', self.codes(events))
+        self.assertNotIn('stuck:rpm', self.codes(events))  # the stirrer is stopped, so 0 rpm is expected
+        self.assertIn('stuck:temp', self.codes(self.sample(temp=30.01), active=False))
+
+    def test_simulated_telemetry_skips_stuck_and_dosing_checks(self):
+        self.data['simulation'] = True
+        events = []
+        for i in range(60): events += self.sample(acid_ms=500 * (i // 20) + (500 if i % 20 else 0))
+        self.assertFalse([c for c in self.codes(events) if c.startswith(('stuck', 'no_response:ph'))])
+
+    def heat(self, rise_per_s):
+        self.data['run'] = dict(self.data['run'], heat=True)
+        events = []
+        for i in range(130): events += self.sample(temp=self.jitter(25 + rise_per_s * i, 0.01), heater=0.6, sp_temp=30)
+        return events
+
+    def test_heater_with_no_temperature_rise_alarms_after_2_min(self):
+        self.assertIn('no_response:temp', self.codes(self.heat(0.0)))
+
+    def test_heater_that_warms_the_water_does_not_alarm(self):
+        self.assertNotIn('no_response:temp', self.codes(self.heat(0.03)))
+
+    def dose(self, ph_after_each, restart_between=False):
+        self.data['run'] = dict(self.data['run'], ph=True, stir=True)
+        self.data.update(rpm=500, sp_ph=5.0, ph=7.0)
+        events, acid = [], 0
+        for n in range(3):
+            for _ in range(8): events += self.sample(ph=self.jitter(self.data['ph'], 0.004))
+            acid += 489; events += self.sample(acid_ms=acid)
+            acid += 11; events += self.sample(acid_ms=acid)  # one 0.5 s dose seen in two packets
+            if restart_between and n == 0:
+                self.data['run'] = dict(self.data['run'], ph=False); events += self.sample()
+                self.data['run'] = dict(self.data['run'], ph=True); events += self.sample()
+            self.data['ph'] = ph_after_each(self.data['ph'])
+        return events
+
+    def test_three_doses_with_no_ph_change_alarm_even_after_a_loop_restart(self):
+        events = self.dose(lambda ph: ph, restart_between=True)
+        alarms = [e for e in events if e['code'] == 'no_response:ph' and e['active']]
+        self.assertEqual(len(alarms), 1)
+        self.assertIn('acid doses', alarms[0]['message'])
+
+    def test_doses_that_move_ph_do_not_alarm(self):
+        self.assertNotIn('no_response:ph', self.codes(self.dose(lambda ph: ph - 0.05)))
+
+    def test_dose_alarm_clears_when_the_loop_stops_dosing(self):
+        self.dose(lambda ph: ph)
+        self.assertIn('no_response:ph', self.detector.active)
+        events = []
+        for _ in range(240): events += self.sample(ph=self.jitter(7.0, 0.004))
+        self.assertIn('no_response:ph', self.detector.active)  # 4 min without a dose: still judged
+        for _ in range(70): events += self.sample(ph=self.jitter(7.0, 0.004))
+        cleared = [e for e in events if e['code'] == 'no_response:ph' and not e['active']]
+        self.assertEqual(len(cleared), 1)
+        self.assertIn('No dose for 5 min', cleared[0]['message'])
+
+    def test_dose_alarm_clears_when_ph_moves_after_a_refill(self):
+        self.dose(lambda ph: ph)
+        self.assertIn('no_response:ph', self.detector.active)
+        events = []
+        for _ in range(4): events += self.sample(ph=self.jitter(6.97, 0.004))  # 0.03: not yet twice the limit
+        self.assertIn('no_response:ph', self.detector.active)
+        for _ in range(4): events += self.sample(ph=self.jitter(6.9, 0.004))
+        cleared = [e for e in events if e['code'] == 'no_response:ph' and not e['active']]
+        self.assertEqual([e['message'] for e in cleared], ['Recovered: pH responding to doses'])
+
+    def ph_after_dose(self, shift, wait=0, pump='acid'):
+        """Steady pH 7.0 while dosing toward 5.0, one dose, `wait` s later a step of `shift`; returns the pH alarms."""
+        self.data['run'] = dict(self.data['run'], ph=True, stir=True)
+        self.data.update(rpm=500, sp_ph=5.0)
+        for _ in range(15): self.sample(ph=self.jitter(7.0, 0.004))
+        self.sample(**{pump + '_ms': self.data[pump + '_ms'] + 500})
+        for _ in range(wait): self.sample(ph=self.jitter(7.0, 0.004))
+        events = []
+        for _ in range(10): events += self.sample(ph=self.jitter(7.0 + shift, 0.004))
+        return [c for c in self.codes(events) if c == 'anomaly:ph']
+
+    def test_ph_moving_the_way_a_dose_pushes_does_not_alarm(self):
+        self.assertEqual(self.ph_after_dose(-0.1), [])
+        self.assertNotIn('anomaly:ph', self.detector.active)
+
+    def test_base_dose_allows_a_rise_not_a_fall(self):
+        self.assertEqual(self.ph_after_dose(+0.1, pump='base'), [])
+        self.setUp()
+        self.assertEqual(self.ph_after_dose(-0.1, pump='base'), ['anomaly:ph'])
+
+    def test_ph_moving_against_a_dose_still_alarms(self):
+        self.assertEqual(self.ph_after_dose(+0.1), ['anomaly:ph'])
+
+    def test_ph_moving_more_than_a_dose_could_still_alarms(self):
+        self.assertEqual(self.ph_after_dose(-0.5), ['anomaly:ph'])
+
+    def test_ph_moving_long_after_the_last_dose_still_alarms(self):
+        self.assertEqual(self.ph_after_dose(-0.1, wait=40), ['anomaly:ph'])
+
+    def test_heater_holding_the_target_does_not_alarm(self):
+        self.data['run'] = dict(self.data['run'], heat=True)
+        events = []
+        for _ in range(200): events += self.sample(temp=self.jitter(29.8, 0.01), heater=0.45, sp_temp=30)
+        self.assertNotIn('no_response:temp', self.codes(events))
+
 if __name__ == '__main__': unittest.main()
