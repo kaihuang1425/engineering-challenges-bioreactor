@@ -23,7 +23,7 @@ int main() {
     controllerSetup();
     testMillis = 1000;
     heatUpdate(testMillis);
-    phUpdate(testMillis, false);
+    phUpdate(testMillis);
     stirUpdate(testMillis);
     telemetry(testMillis);
 

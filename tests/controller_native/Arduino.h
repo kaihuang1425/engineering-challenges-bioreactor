@@ -17,7 +17,15 @@ inline unsigned long millis() { return testMillis; }
 inline unsigned long micros() { return testMicros; }
 inline void pinMode(int,int) {}
 inline void analogSetPinAttenuation(int,int) {}
-inline uint32_t analogReadMilliVolts(int pin) { return adcMv.at(pin); }
+// Optional disturbance: every adcSpikeEvery-th read returns adcSpikeMv instead (motor-PWM-like).
+inline unsigned adcSpikeEvery=0, adcReadCount=0;
+inline uint32_t adcSpikeMv=0;
+inline uint32_t analogReadMilliVolts(int pin) {
+  ++adcReadCount;
+  if(adcSpikeEvery && adcReadCount%adcSpikeEvery==0) return adcSpikeMv;
+  return adcMv.at(pin);
+}
+inline void delayMicroseconds(unsigned) {}
 inline void digitalWrite(int pin,int value) { pins.at(pin)=value; }
 inline void analogWrite(int pin,int value) { pins.at(pin)=value; }
 inline int digitalPinToInterrupt(int pin) { return pin; }

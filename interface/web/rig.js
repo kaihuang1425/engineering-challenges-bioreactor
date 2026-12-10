@@ -39,7 +39,7 @@
   const SENSOR = { heat: 'temp', ph: 'ph', stir: 'rpm' };
   const C = {
     HEAT_CUTOFF: 33.5, HEAT_RESET_BELOW: 32.5, HEAT_KP: 0.22, HEAT_KI: 0.0008, HEAT_UNWIND: 3, HEAT_BAND: 1.2,
-    HEAT_INTEGRAL_MAX: 0.12, HEAT_MAX_DUTY: 0.6, SPIKE_C: 2, PH_SETTLE_S: 15, PH_PULSE_S: 0.5, PH_MIX_S: 10, PH_DOSE_LIMIT_MS: 60000,
+    HEAT_INTEGRAL_MAX: 0.12, HEAT_MAX_DUTY: 0.6, SPIKE_C: 2, PH_START_WAIT_S: 1, PH_PULSE_S: 1, PH_MIX_S: 10, PH_DOSE_LIMIT_MS: 60000,
     STIR_FF_INTERCEPT: 21.5, STIR_FF_SLOPE: 0.1, STIR_KP: 0.035, STIR_KI: 0.12, STIR_MAX_INTEGRAL: 120, STIR_MIN_RUN_PWM: 32,
     STIR_RPM_PER_DUTY: 1600,
   };
@@ -53,7 +53,7 @@
       this.run = { heat: false, ph: false, stir: false };
       this.motor = this.stirIntegral = this.heater = this.heatIntegral = 0;
       this.acid = this.base = 0; this.acidF = this.baseF = 0;
-      this.phNextAt = this.phOffAt = this.started; this.phWasMixing = false; this.phBadSince = null;
+      this.phNextAt = this.phOffAt = this.started; this.phBadSince = null;
       this.faults = { heating: new Set(), ph: new Set(), stirring: new Set(), system: new Set() };
       this.cache = new Map(); this.invalidSensor = null; this.tempSpike = false; this.pause = false;
     }
@@ -68,7 +68,7 @@
     trip(target, code) {
       this.faults[GROUP[target]].add(code); this.run[target] = false;
       if (target === 'heat') this.heater = this.heatIntegral = 0;
-      else if (target === 'ph') { this.acid = this.base = 0; this.phWasMixing = false; }
+      else if (target === 'ph') this.acid = this.base = 0;
     }
     updateOutputs(t) {
       // Fault checks still run while subsystems are idle.
@@ -82,13 +82,8 @@
       if (this.acidMs >= C.PH_DOSE_LIMIT_MS || this.baseMs >= C.PH_DOSE_LIMIT_MS) this.trip('ph', 'dose_limit');
       if (!this.run.heat || this.faults.heating.size || !this.valid('temp')) this.heater = 0;
       else this.heater = Math.min(C.HEAT_MAX_DUTY, Math.max(0, C.HEAT_KP * (this.sp.temp - this.rawTemp()) + this.heatIntegral));
-      const mixing = this.mixing();
-      if (this.run.ph && mixing) {
-        if (!this.phWasMixing) this.phNextAt = Math.max(this.phNextAt, t + C.PH_SETTLE_S);
-        this.phWasMixing = true;
-      } else this.phWasMixing = false;
       if ((this.acid || this.base) && t >= this.phOffAt - 1e-8) this.acid = this.base = 0;
-      if (!(this.run.ph && mixing && this.valid('ph')) || this.faults.ph.size) { this.acid = this.base = 0; return; }
+      if (!(this.run.ph && this.valid('ph')) || this.faults.ph.size) { this.acid = this.base = 0; return; }
       if (this.acid || this.base || t < this.phNextAt - 1e-8) return;
       this.acid = this.values.ph > this.sp.ph + 0.2 ? 1 : 0;
       this.base = this.values.ph < this.sp.ph - 0.2 ? 1 : 0;
@@ -174,7 +169,7 @@
           for (const t of targets) {
             if (this.run[t]) continue;
             this.run[t] = true;
-            if (t === 'ph') { this.phNextAt = this.previous + C.PH_SETTLE_S; this.phWasMixing = false; }
+            if (t === 'ph') this.phNextAt = this.previous + C.PH_START_WAIT_S;
             else if (t === 'heat') this.heatIntegral = 0;
             else this.stirIntegral = 0;
           }
@@ -182,7 +177,6 @@
           for (const t of targets) {
             this.run[t] = false;
             if (t === 'heat') this.heatIntegral = 0;
-            if (t === 'ph') this.phWasMixing = false;
             if (t === 'stir') { this.stirIntegral = 0; this.motor = 0; }
           }
         } else if (action === 'reset_faults') {

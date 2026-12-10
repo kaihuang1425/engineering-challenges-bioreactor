@@ -1,7 +1,7 @@
 """Broker-free demo Nano with synthetic plant dynamics and local interlocks.
 
 The timing/state behaviour mirrors the demo-relevant firmware: targets don't
-start outputs, pH waits for mixing, doses are 500 ms with 10 s between doses,
+start outputs, pH doses without waiting for stirring, 1 s after Start and 10 s between 1 s doses,
 sensor/temperature faults latch, and resets don't restart anything. Heating
 uses the PI and cutoff from the heating team's FinalPIControl.txt. Stirring
 uses the firmware's RPM loop: feedforward plus PI, integral clamped and held
@@ -33,8 +33,8 @@ class DemoBioreactor:
     HEAT_INTEGRAL_MAX = 0.12
     HEAT_MAX_DUTY = 0.6
     SPIKE_C = 2.0             # demo sensor spike: clearly anomalous, still under the cutoff
-    PH_SETTLE_S = 15.0
-    PH_PULSE_S = 0.5
+    PH_START_WAIT_S = 1.0
+    PH_PULSE_S = 1.0
     PH_MIX_S = 10.0
     PH_DOSE_LIMIT_MS = 60000
     # Stirring constants match firmware/bioreactor_main/config.h.
@@ -64,7 +64,6 @@ class DemoBioreactor:
         self._acid_ms = self._base_ms = 0.0
         self.ph_next_at = self.started
         self.ph_off_at = self.started
-        self.ph_was_mixing = False
         self.ph_bad_since = None
         self.faults = {k: set() for k in ('heating', 'ph', 'stirring', 'system')}
         self.cache = OrderedDict()
@@ -122,7 +121,6 @@ class DemoBioreactor:
             self.heater = self.heat_integral = 0.0
         elif target == 'ph':
             self.acid = self.base = 0
-            self.ph_was_mixing = False
 
     def _update_outputs(self, now):
         # Fault checks still run while subsystems are idle.
@@ -147,17 +145,10 @@ class DemoBioreactor:
             error = self.sp['temp'] - self.raw_temp()
             self.heater = min(self.HEAT_MAX_DUTY, max(0.0, self.HEAT_KP * error + self.heat_integral))
 
-        mixing = self.mixing()
-        if self.run['ph'] and mixing:
-            if not self.ph_was_mixing:
-                self.ph_next_at = max(self.ph_next_at, now + self.PH_SETTLE_S)
-            self.ph_was_mixing = True
-        else:
-            self.ph_was_mixing = False
         if self.acid or self.base:
             if now >= self.ph_off_at - 1e-8:
                 self.acid = self.base = 0
-        if not (self.run['ph'] and mixing and self.valid('ph')) or self.faults['ph']:
+        if not (self.run['ph'] and self.valid('ph')) or self.faults['ph']:
             self.acid = self.base = 0
             return
         if self.acid or self.base or now < self.ph_next_at - 1e-8:
@@ -282,8 +273,7 @@ class DemoBioreactor:
                     if not self.run[target]:
                         self.run[target] = True
                         if target == 'ph':
-                            self.ph_next_at = self.previous + self.PH_SETTLE_S
-                            self.ph_was_mixing = False
+                            self.ph_next_at = self.previous + self.PH_START_WAIT_S
                         elif target == 'heat':
                             self.heat_integral = 0.0
                         elif target == 'stir':
@@ -293,8 +283,6 @@ class DemoBioreactor:
                     self.run[target] = False
                     if target == 'heat':
                         self.heat_integral = 0.0
-                    if target == 'ph':
-                        self.ph_was_mixing = False
                     if target == 'stir':
                         self.stir_integral = 0.0
                         self.motor = 0.0

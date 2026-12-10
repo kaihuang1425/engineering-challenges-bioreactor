@@ -421,7 +421,6 @@ function stateOf(k) {
   if (S.active['stuck:' + k]) return ['Reading stuck', 'bad'];
   if (!r.configured[sp.sub]) return ['Not commissioned', 'line'];
   if (!r.run[sp.sub]) return ['Idle', 'quiet'];
-  if (k === 'ph' && !r.mixing) return ['Waits for stirring', 'quiet'];
   if (S.active['no_response:' + k]) return [NO_RESPONSE[k][0], 'bad'];
   if (S.active['anomaly:' + k]) return ['Anomaly', 'bad'];
   const tg = r['sp_' + k];
