@@ -342,13 +342,13 @@ void controllerSetup() {
 }
 void controllerLoop() {
   uint32_t now = static_cast<uint32_t>(millis());
-  stirUpdate(now); heatUpdate(now); phUpdate(now, stirMixing(now));
+  stirUpdate(now); heatUpdate(now); phUpdate(now);
   digitalWrite(Config::FAULT_LED_PIN, (heatFaults || phFaults || stirFaults) ? HIGH : LOW);
   readCommands(Serial0, uartRx, uartTx, false);
   if (Serial) readCommands(Serial, usbRx, usbTx, true);
   now = static_cast<uint32_t>(millis());
   // Revisit the pump cutoff after parsing, before any output processing.
-  phUpdate(now, stirMixing(now));
+  phUpdate(now);
   if (now - lastTelemetryAt >= Config::TELEMETRY_MS) {
     lastTelemetryAt = now; emitTelemetry(now);
   }

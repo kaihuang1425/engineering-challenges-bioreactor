@@ -30,10 +30,18 @@ constexpr float PH_DEADBAND = 0.2f;    // no dose within +/-0.2 of the target (p
 constexpr float PH_VALID_MIN = 2.0f;
 constexpr float PH_VALID_MAX = 12.0f;
 constexpr uint32_t PH_SAMPLE_MS = 100;
+// pH noise filter (10 Dec): the motor PWM (~1 kHz) and pumps disturb the probe signal.
+// Each sample spreads PH_READS reads PH_READ_GAP_US apart (about 3 ms, several PWM
+// periods) and keeps their median: shown live on the dashboard. Dosing decisions use the
+// median of the last PH_FILTER_MS of samples. Works while disturbed reads are under half,
+// i.e. stirrer duty below about 50%.
+constexpr unsigned PH_READS = 20;
+constexpr uint32_t PH_READ_GAP_US = 150;
+constexpr uint32_t PH_FILTER_MS = 3000;
 constexpr uint32_t PH_BAD_MS = 3000;
-constexpr uint32_t PH_SETTLE_MS = 1000;  // no dose until the stirrer has run this long (9 Dec: Eric, 1 s so pH doses almost as soon as it turns; pH team's value was 30 s)
-constexpr uint32_t PH_PULSE_MS = 500;   // one dose (team tuning)
-constexpr uint32_t PH_MIX_MS = 10000;   // wait after each dose (9 Dec: Eric, 10 s to try faster dosing; pH team's value was 60 s)
+constexpr uint32_t PH_START_WAIT_MS = 1000; // wait after Start before the first dose; stirring not required (9 Dec: Eric's 1 s; pH team's settle was 30 s)
+constexpr uint32_t PH_PULSE_MS = 1000;  // one dose (9 Dec: 1 s; team tuning was 500 ms)
+constexpr uint32_t PH_MIX_MS = 10000;   // idle wait after each dose (9 Dec: Eric, 10 s to try faster dosing; pH team's value was 60 s)
 // Actual on-time per pump since boot. Commands never reset this budget.
 constexpr uint32_t PH_DOSE_LIMIT_MS = 60000;
 // Stirring: closed-loop RPM control from stirringSystem.ino (wet calibration).
@@ -58,6 +66,8 @@ constexpr size_t MAX_COMMAND_BYTES = 512;
 constexpr size_t MAX_FRAME_BYTES = 2048;
 constexpr size_t COMMAND_HISTORY = 16;
 static_assert(HEAT_TARGET_MAX_C < HEAT_CUTOFF_C, "Every heating target must sit below the cutoff");
+static_assert(PH_MIX_MS > PH_FILTER_MS, "The dosing filter must not see readings taken while a pump ran");
+static_assert(PH_FILTER_MS >= PH_SAMPLE_MS && PH_READS >= 3, "pH filter needs several samples");
 static_assert(HEAT_DEFAULT_C >= HEAT_TARGET_MIN_C && HEAT_DEFAULT_C <= HEAT_TARGET_MAX_C, "Default heating target out of range");
 }
 inline bool timeReached(uint32_t now, uint32_t deadline) {

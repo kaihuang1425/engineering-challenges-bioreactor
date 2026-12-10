@@ -99,23 +99,25 @@ class DemoReadinessTests(unittest.TestCase):
         self.assertFalse(packet['run']['ph'])
         self.assertEqual(packet['acid_ms'], used)
         self.assertTrue(self.command('start', target='ph')['ok'])
-        self.clock.advance(14)
+        self.clock.advance(0.9)  # a restart waits the 1 s start wait again
         self.assertEqual(self.demo.sample()['acid_ms'], used)
 
-    def test_pulses_wait_for_mixing_and_preserve_actual_on_time(self):
+    def test_pulses_do_not_wait_for_mixing_and_preserve_actual_on_time(self):
         self.assertTrue(self.command('start', target='ph')['ok'])
-        self.clock.advance(20)
-        self.assertEqual(self.demo.sample()['acid_ms'], 0)
-        self.assertTrue(self.command('start', target='stir')['ok'])
-        self.clock.advance(15)
-        self.assertEqual(self.demo.sample()['acid_ms'], 0)
-        self.clock.advance(1)
+        self.clock.advance(0.9)
+        self.assertEqual(self.demo.sample()['acid_ms'], 0)  # still in the 1 s start wait
+        self.clock.advance(1.1)  # first pulse runs 1.0-2.0 s
         packet = self.demo.sample()
-        self.assertEqual(packet['acid_ms'], 500)
-        self.assertEqual(packet['acid'], 0)  # A snapshot need not catch a half-second pulse.
+        self.assertFalse(packet['mixing'])  # the stirrer was never started
+        self.assertEqual(packet['acid_ms'], 1000)
+        self.assertEqual(packet['acid'], 0)
+        self.clock.advance(9)
+        self.assertEqual(self.demo.sample()['acid_ms'], 1000)  # 10 s idle after the pulse (next at 12 s)
+        self.clock.advance(2)
+        self.assertEqual(self.demo.sample()['acid_ms'], 2000)
         self.assertTrue(self.command('idle', target='all')['ok'])
         self.assertTrue(self.command('reset_faults', target='all')['ok'])
-        self.assertEqual(self.demo.sample()['acid_ms'], 500)
+        self.assertEqual(self.demo.sample()['acid_ms'], 2000)
 
     def test_invalid_ph_does_not_block_unrelated_heating_start(self):
         self.demo.invalid_sensor = 'ph'

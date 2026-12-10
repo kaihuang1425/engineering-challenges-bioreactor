@@ -51,7 +51,7 @@ int main() {
   const uint32_t ph7Mv=static_cast<uint32_t>(Config::PH_MV7);
   adcMv[Config::PH_SENSOR_PIN]=ph7Mv;
   controllerSetup();
-  heatUpdate(0); phUpdate(0,false); stirUpdate(500);
+  heatUpdate(0); phUpdate(0); stirUpdate(500);
   check(heatValid&&phValid&&stirValid,"Initial real-sensor test samples must be valid");
   check(pins[Config::HEATER_PIN]==0&&pins[Config::PH_ACID_PIN]==0&&pins[Config::PH_BASE_PIN]==0&&pins[Config::STIR_MOTOR_PIN]==0,"All outputs boot off");
   check(std::fabs(phFromMv(Config::PH_MV4)-4)<1e-4f&&std::fabs(phFromMv(Config::PH_MV7)-7)<1e-4f&&
@@ -104,26 +104,48 @@ int main() {
   adcMv[Config::THERMISTOR_PIN]=0; heatUpdate(t+=1000);
   check(!heatValid&&(heatFaults&HEAT_SENSOR_INVALID)&&!heatCanReset(),"Open/short cannot be reset while invalid");
 
-  // A mixing loss or invalid sensor terminates the current dose, not just the next.
-  const uint32_t S=Config::PH_SETTLE_MS;
-  phStart(100); phUpdate(100,true); phUpdate(100+S-1,true);
-  check(!phAcidOn,"No pH dose before the settle period has passed");
-  phUpdate(100+S,true);
-  check(phAcidOn&&!phBaseOn,"pH creates one acid pulse after settling");
-  check(phAcidElapsed(200+S)==100,"Telemetry includes actual in-progress pump time");
-  phUpdate(200+S,false);
-  check(!phAcidOn&&phAcidMs==100,"Mixing loss ends active dose and records actual elapsed time");
-  auto nextDose=phNextAt; phStart(200+S);
-  check(phNextAt==nextDose&&phAcidMs==100,"Repeated start neither reschedules nor resets dose accounting");
-  phIdle(300+S); phStart(300+S); phUpdate(300+S,true); phUpdate(300+2*S,true);
-  check(phAcidOn,"Explicit idle/start waits a new settle period");
-  adcMv[Config::PH_SENSOR_PIN]=0; phUpdate(400+2*S,true);
-  check(!phAcidOn&&!phValid&&phAcidMs==200,"Bad pH sample stops current pulse immediately");
-  phUpdate(3400+2*S,true);
+  // pH: the live value is the median of spread reads; dosing decides on the median of the
+  // last PH_FILTER_MS of samples, waits PH_MIX_MS between doses, and never waits for stirring.
+  const uint32_t S=Config::PH_START_WAIT_MS, M=Config::PH_MIX_MS, P=Config::PH_PULSE_MS, F=Config::PH_FILTER_MS;
+  auto runTo=[](uint32_t from,uint32_t to){ for(uint32_t at=from;at<=to;at+=100) phUpdate(at); };
+  adcSpikeEvery=3; adcSpikeMv=static_cast<uint32_t>(Config::PH_MV4);  // 1 read in 3 disturbed, motor-like
+  runTo(100,F);
+  check(std::fabs(phValue-7.0f)<0.05f,"Live pH: the median of spread reads ignores a disturbed minority");
+  check(std::fabs(phFiltered-7.0f)<0.05f,"Dosing filter is full after PH_FILTER_MS of readings");
+  adcSpikeEvery=0;
+  const uint32_t s0=F+100;
+  phStart(s0); phUpdate(s0); phUpdate(s0+S-1);
+  check(!phAcidOn,"No pH dose before the start wait has passed");
+  phUpdate(s0+S);
+  check(phAcidOn&&!phBaseOn,"pH doses on the filtered reading after the start wait, without stirring");
+  check(phAcidElapsed(s0+S+100)==100,"Telemetry includes actual in-progress pump time");
+  phUpdate(s0+S+P);
+  check(!phAcidOn&&phAcidMs==P,"A pulse ends after PH_PULSE_MS");
+  check(phNextAt==s0+S+P+M,"The next dose waits PH_MIX_MS after the pulse");
+  runTo(s0+S+P+100,s0+S+P+M-100); check(!phAcidOn,"No dose during the wait");
+  auto nextDose=phNextAt; phStart(s0+S+P+M-50);
+  check(phNextAt==nextDose&&phAcidMs==P,"Repeated start neither reschedules nor resets dose accounting");
+  phUpdate(s0+S+P+M); check(phAcidOn,"The next dose follows the wait");
+  const uint32_t d2=s0+S+P+M;
+  phUpdate(d2+P);
+  adcMv[Config::PH_SENSOR_PIN]=static_cast<uint32_t>(Config::PH_MV4); runTo(d2+P+100,d2+P+M-F);
+  adcMv[Config::PH_SENSOR_PIN]=ph7Mv; runTo(d2+P+M-F+100,d2+P+M-100);
+  phUpdate(d2+P+M);
+  check(phAcidOn&&std::fabs(phFiltered-7.0f)<0.05f,"Only the last PH_FILTER_MS of the wait decides, not readings during or just after a dose");
+  const uint32_t t0=d2+P+M+100;
+  phIdle(t0); check(!phAcidOn&&phAcidMs==2*P+100,"Idle ends the active dose and records actual elapsed time");
+  const uint32_t used=phAcidMs;
+  phStart(t0); phUpdate(t0); phUpdate(t0+S-1); check(!phAcidOn,"Explicit idle/start waits a new start period");
+  phUpdate(t0+S); check(phAcidOn,"Dosing resumes after the new start wait");
+  adcMv[Config::PH_SENSOR_PIN]=0; phUpdate(t0+S+100);
+  check(!phAcidOn&&!phValid&&!std::isfinite(phFiltered)&&phAcidMs==used+100,"Bad pH sample stops the pulse immediately and empties the filter");
+  phUpdate(t0+S+3100);
   check((phFaults&PH_SENSOR_INVALID)&&!phRun&&!phCanReset(),"Persistent invalid pH is latched");
-  adcMv[Config::PH_SENSOR_PIN]=ph7Mv; phUpdate(3500+2*S,true); phResetFaults();
-  check(!phFaults&&!phRun&&phAcidMs==200,"pH reset preserves actual lifetime dose");
-  phAcidMs=59900; phRun=true; phWasMixing=true; phNextAt=4000+2*S; phUpdate(4000+2*S,true); phUpdate(4100+2*S,true);
+  adcMv[Config::PH_SENSOR_PIN]=ph7Mv; phUpdate(t0+S+3200); phResetFaults();
+  check(!phFaults&&!phRun&&phAcidMs==used+100,"pH reset preserves actual lifetime dose");
+  const uint32_t t1=t0+S+3300;
+  runTo(t1,t1+F); check(std::isfinite(phFiltered),"The filter refills from good readings");
+  phAcidMs=59900; phRun=true; phNextAt=t1+F+100; phUpdate(t1+F+100); phUpdate(t1+F+200);
   check(phAcidMs==60000&&(phFaults&PH_DOSE_LIMIT)&&!phAcidOn,"Final pulse is shortened to remaining lifetime budget");
   check(!phCanReset(),"Reset cannot renew an exhausted dose budget");
   phAcidMs=0; phAcidOn=true; phPumpStartedAt=UINT32_MAX-99; phPumpsOff(100);
@@ -175,11 +197,9 @@ int main() {
   check(!stirFaults&&stirRun,"ISR timestamp one millisecond newer than loop time cannot trigger a false stall");
   stirIdle(8201);
   phFaults=0; phAcidMs=0; phBaseMs=0; phRun=true; phValid=true;
-  phWasMixing=true; phNextAt=9000; phUpdate(9000,false); phUpdate(10000,true);
-  check(!phAcidOn&&phNextAt==10000+Config::PH_SETTLE_MS,"Resuming mixing starts a fresh settling interval");
-  phUpdate(9999+Config::PH_SETTLE_MS,true); check(!phAcidOn,"No dose before resumed mixing has settled");
-  phUpdate(10000+Config::PH_SETTLE_MS,true); check(phAcidOn,"Dosing resumes after the fresh settling interval");
-  phIdle(10100+Config::PH_SETTLE_MS);
+  phNextAt=9000; phUpdate(9000);
+  check(phAcidOn&&!stirRun,"pH doses while the stirrer is idle");
+  phIdle(9100);
 
   resetProtocol(); heatSetpoint=33.5; phSetpoint=5;
   auto good=cmd("set1","\"action\":\"setpoints\",\"values\":{\"temp\":30,\"ph\":6}");
