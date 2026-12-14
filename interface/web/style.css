@@ -266,6 +266,8 @@ code { font-family: var(--fm); font-size: .92em; }
 .r-dside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .r-tools2 { display: flex; align-items: center; gap: 12px; padding: 12px 16px; flex-wrap: wrap; }
 .r-hint { font-size: 12px; color: var(--muted); }
+.r-save { margin: 0; padding: 0 16px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.r-save.is-bad { color: var(--red-ink); font-weight: 600; }
 .r-tools2 .r-btn { margin-left: auto; }
 .r-lanes { position: relative; padding: 0 16px 6px; touch-action: pan-y; cursor: crosshair; }
 .r-lane { position: relative; height: 112px; margin-top: 34px; }

@@ -14,3 +14,6 @@ build/
 # Dashboard settings saved from the web page (each laptop keeps its own)
 interface/settings.json
 interface/.settings-*.json
+
+# Readings saved while the dashboard runs (each laptop keeps its own)
+readings/

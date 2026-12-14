@@ -3,7 +3,7 @@
 The timing/state behaviour mirrors the demo-relevant firmware: targets don't
 start outputs, pH doses without waiting for stirring, 1 s after Start and 10 s between 1 s doses,
 sensor/temperature faults latch, and resets don't restart anything. Heating
-uses the PI and cutoff from the heating team's FinalPIControl.txt. Stirring
+uses the PI from the heating team's FinalPIControl.txt and the firmware's cutoff. Stirring
 uses the firmware's RPM loop: feedforward plus PI, integral clamped and held
 while the output saturates. Raw sensor signals (thermistor mV/ohms, pH probe
 mV) come from firmware/bioreactor_main/calibration.h, so the Calibrate page
@@ -24,8 +24,8 @@ SENSOR = {'heat': 'temp', 'ph': 'ph', 'stir': 'rpm'}
 
 class DemoBioreactor:
     # Heating constants match firmware/bioreactor_main/config.h (FinalPIControl.txt).
-    HEAT_CUTOFF = 33.5
-    HEAT_RESET_BELOW = 32.5
+    HEAT_CUTOFF = 36.5
+    HEAT_RESET_BELOW = 35.5
     HEAT_KP = 0.22            # duty per degree C (22 %/C)
     HEAT_KI = 0.0008          # duty per degree C second (0.08 %/(C s))
     HEAT_UNWIND = 3.0
@@ -186,7 +186,8 @@ class DemoBioreactor:
         while now - self.previous > 1e-8:
             dt = min(0.05, now - self.previous)
             self._stir_control(dt)
-            self.values['temp'] += (self.heater * 0.12 - (self.values['temp'] - 25) * 0.003) * dt
+            # Heat loss 0.002 per second and degree: still several times the loss seen on 9 Dec, but 35 C can be held.
+            self.values['temp'] += (self.heater * 0.12 - (self.values['temp'] - 25) * 0.002) * dt
             self.values['rpm'] += (self.motor * self.STIR_RPM_PER_DUTY - self.values['rpm']) * (1 - math.exp(-dt / 1.5))
             self.values['ph'] += (self.base - self.acid) * 0.005 * dt
             self._acid_ms += self.acid * dt * 1000

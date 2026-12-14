@@ -17,8 +17,10 @@ def main():
     parser.add_argument('--ws-port', type=int, default=8765)
     parser.add_argument('--settings', default=None,
                         help='Settings file (default: interface/settings.json, shared by everyone using the page)')
+    parser.add_argument('--readings', default=None, help='Folder for the saved readings, one CSV per run (default: readings)')
     args = parser.parse_args()
     from interface.mqtt_bridge import DashboardService
+    from interface.recorder import READINGS_DIR, Recorder
     from interface.settings import MQTT_DEFAULTS, SETTINGS_FILE, Settings, validate_mqtt
     settings = Settings(args.settings or SETTINGS_FILE)
     saved = settings.mqtt
@@ -31,7 +33,8 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     source = 'demo' if args.demo else 'live' if args.live else saved.get('source') or MQTT_DEFAULTS['source']
-    service = DashboardService(demo=source == 'demo', host=host, port=port, topic_root=root, settings=settings)
+    service = DashboardService(demo=source == 'demo', host=host, port=port, topic_root=root, settings=settings,
+                               recorder=Recorder(args.readings or READINGS_DIR))
     try:
         asyncio.run(service.run(args.http_port, args.ws_port))
     except KeyboardInterrupt:

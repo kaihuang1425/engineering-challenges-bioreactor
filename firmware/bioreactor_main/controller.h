@@ -215,7 +215,7 @@ void handleCommand(const char *line, size_t length, TxState &tx, bool usb, uint3
       if (strlen(key) != pair.key().size()) { reject("unknown_field", "Invalid setpoint field name"); return; }
       if (!strcmp(key, "temp")) {
         if (!numeric(pair.value(), Config::HEAT_TARGET_MIN_C, Config::HEAT_TARGET_MAX_C, nextTemp)) {
-          reject("invalid_value", "Temperature target must be numeric 25..32.5 C"); return;
+          reject("invalid_value", "Temperature target must be numeric 25..35 C"); return;
         }
       } else if (!strcmp(key, "ph")) {
         if (!numeric(pair.value(), 3, 7, nextPh)) { reject("invalid_value", "pH target must be numeric 3..7"); return; }

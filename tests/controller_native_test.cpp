@@ -88,9 +88,9 @@ int main() {
   check(heatRawC>39&&heatC<30&&heatRun,"One hot sample alone does not trip the filtered cutoff");
   heatUpdate(t+=1000); heatUpdate(t+=1000);
   check((heatFaults&HEAT_OVER_TEMP)&&!heatRun&&heatDuty==0,"Sustained overtemperature latches and stops the heater within three samples");
-  adcMv[Config::THERMISTOR_PIN]=temperatureMv(33); for(int i=0;i<5;++i) heatUpdate(t+=1000);
-  check(heatFaults&&!heatRun&&!heatCanReset(),"Between the reset level and the cutoff the latch holds");
-  adcMv[Config::THERMISTOR_PIN]=temperatureMv(31); for(int i=0;i<5;++i) heatUpdate(t+=1000);
+  adcMv[Config::THERMISTOR_PIN]=temperatureMv(36); for(int i=0;i<5;++i) heatUpdate(t+=1000);
+  check(heatC>Config::HEAT_RESET_BELOW_C&&heatC<Config::HEAT_CUTOFF_C&&heatFaults&&!heatRun&&!heatCanReset(),"Between the reset level and the cutoff the latch holds");
+  adcMv[Config::THERMISTOR_PIN]=temperatureMv(35); for(int i=0;i<5;++i) heatUpdate(t+=1000);
   check(heatCanReset(),"Cooled valid idle heater can reset"); heatResetFaults();
   check(!heatFaults&&!heatRun,"Reset clears fault without starting output");
   // PI from FinalPIControl.txt: the integral builds only near the target and stays within 0..12 %.
@@ -213,6 +213,10 @@ int main() {
   ack=send(cmd("rpm","\"action\":\"setpoints\",\"values\":{\"temp\":29,\"rpm\":900}"),1000);
   checkCode(ack,"applied");
   check(heatSetpoint==29&&stirSetpoint==900&&ack["applied"]["sp_rpm"].as<float>()==900,"RPM target applies together with its accompanying target");
+  ack=send(cmd("temp-top","\"action\":\"setpoints\",\"values\":{\"temp\":35}"),1000);
+  checkCode(ack,"applied"); check(heatSetpoint==35,"The top of the module's range, 35 C, is accepted");
+  ack=send(cmd("temp-over","\"action\":\"setpoints\",\"values\":{\"temp\":35.1}"),1000);
+  checkCode(ack,"invalid_value"); check(heatSetpoint==35,"A target above 35 C is refused"); heatSetpoint=29;
   ack=send(cmd("rpm-low","\"action\":\"setpoints\",\"values\":{\"temp\":30,\"rpm\":300}"),1000);
   checkCode(ack,"invalid_value"); check(heatSetpoint==29&&stirSetpoint==900,"Out-of-range RPM leaves every target unchanged");
   ack=send(cmd("pwm","\"action\":\"stir_pwm\",\"values\":{\"motor\":0.5}"),1000);

@@ -129,9 +129,9 @@ class DemoReadinessTests(unittest.TestCase):
 
     def test_overtemperature_stops_heater_and_reset_does_not_restart(self):
         self.assertTrue(self.command('start', target='heat')['ok'])
-        # 32.0 C plus the 2 C demo spike reads 34 C: over the 33.5 C cutoff (FinalPIControl.txt).
-        # Without the spike 32.0 C is under the 32.5 C reset level.
-        self.demo.values['temp'] = 32.0
+        # 35.0 C plus the 2 C demo spike reads 37 C: over the 36.5 C cutoff.
+        # Without the spike 35.0 C is under the 35.5 C reset level.
+        self.demo.values['temp'] = 35.0
         self.demo.temp_spike = True
         packet = self.demo.sample()
         self.assertIn('over_temperature', packet['faults']['heating'])
@@ -145,8 +145,8 @@ class DemoReadinessTests(unittest.TestCase):
         self.assertTrue(self.command('start', target='heat')['ok'])
 
     def test_heating_follows_final_pi_control(self):
-        # Gains, clamp and cutoff from the heating team's FinalPIControl.txt.
-        self.assertEqual((self.demo.HEAT_CUTOFF, self.demo.sp['temp']), (33.5, 30.0))
+        # Gains and clamp from the heating team's FinalPIControl.txt; the cutoff matches config.h.
+        self.assertEqual((self.demo.HEAT_CUTOFF, self.demo.sp['temp']), (36.5, 30.0))
         self.assertTrue(self.command('start', target='heat')['ok'])
         for _ in range(240):
             packet, _ = self.sample()
@@ -157,6 +157,17 @@ class DemoReadinessTests(unittest.TestCase):
         self.demo.values['temp'] = 31.5   # more than 1.2 C above target: integral dropped, heater rests
         packet, _ = self.sample()
         self.assertEqual((self.demo.heat_integral, packet['heater']), (0.0, 0))
+
+    def test_top_of_the_range_is_held_without_tripping_the_cutoff(self):
+        # The module asks for any target from 25 to 35 C, held within 0.5 C.
+        self.assertFalse(self.command('setpoints', values={'temp': 35.1})['ok'])
+        self.assertTrue(self.command('setpoints', values={'temp': 35})['ok'])
+        self.assertTrue(self.command('start', target='heat')['ok'])
+        for second in range(900):
+            packet, _ = self.sample()
+            self.assertEqual(packet['faults']['heating'], [])
+            if second >= 600:
+                self.assertAlmostEqual(packet['temp'], 35.0, delta=0.5)
 
     def test_raw_sensor_signals_follow_calibration_file(self):
         from interface.calibration import celsius_from_ohms, load

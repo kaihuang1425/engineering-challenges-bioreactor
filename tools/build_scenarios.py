@@ -157,22 +157,23 @@ def sensors():
 
 def safety():
     r = Run('practice-3', 'Practice 3: safety stops (simulated)', 16)
-    r.sim.values['temp'] = 30.8  # start warm so the run reaches 32 °C sooner
-    r.mark('Start: everything idle, water at 30.8 °C')
+    r.sim.values['temp'] = 33.8  # start warm so the run reaches 35 °C sooner
+    r.mark('Start: everything idle, water at 33.8 °C')
     r.wait(5)
-    r.mark('Temperature target 32 °C; all three started'); r.send('setpoints', values={'temp': 32}); r.send('start', 'all')
-    r.until(lambda: r.sim.values['temp'] >= 31.6, 900)
+    r.mark('Temperature target 35 °C; all three started'); r.send('setpoints', values={'temp': 35}); r.send('start', 'all')
+    r.until(lambda: r.sim.values['temp'] >= 34.6, 900)
     r.wait(10)
-    r.mark('Temperature reading jumps 2 °C past 33.5 °C: the heater cutoff trips and latches')
+    r.mark('Temperature reading jumps 2 °C, past 36.5 °C: the heater cutoff trips and latches')
     r.sim.temp_spike = True; r.wait(20)
-    r.mark('Reading back below 32.5 °C; heating stays stopped'); r.sim.temp_spike = False; r.wait(15)
-    r.mark('Heating idled and reset; target back to 30 °C; started again')
-    r.send('idle', 'heat'); r.wait(3); r.send('reset_faults', 'heat'); r.send('setpoints', values={'temp': 30}); r.wait(3)
+    r.mark('Reading back below 35.5 °C; heating stays stopped'); r.sim.temp_spike = False; r.wait(15)
+    r.mark('Heating idled and reset; target lowered to 33 °C; started again')
+    r.send('idle', 'heat'); r.wait(3); r.send('reset_faults', 'heat'); r.send('setpoints', values={'temp': 33}); r.wait(3)
     r.send('start', 'heat'); r.wait(40)
-    r.mark('Stirrer jams: no speed pulses for 2 s, so stirring stops and pH stops dosing'); r.stall(); r.wait(30)
+    r.mark('Stirrer jams: no speed pulses for 2 s, so stirring stops; pH control stays on'); r.stall(); r.wait(30)
     r.mark('Stirring idled and its stall reset; started again')
     r.send('idle', 'stir'); r.wait(3); r.send('reset_faults', 'stir'); r.wait(3); r.send('start', 'stir'); r.wait(40)
-    r.mark('Acid budget fast-forwarded to 57 of 60 s (practice only)'); r.sim._acid_ms = 57000.0
+    r.mark('pH target lowered to 4.50; acid budget fast-forwarded to 57 of 60 s (practice only)')
+    r.send('setpoints', values={'ph': 4.5}); r.sim._acid_ms = 57000.0
     r.until(lambda: 'dose_limit' in r.sim.faults['ph'], 300)
     r.wait(1)
     r.mark('Acid budget used up: dose limit trips; Reset cannot clear it'); r.wait(30)

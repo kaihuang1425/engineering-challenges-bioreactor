@@ -7,7 +7,7 @@
 'use strict';
 (function () {
   const UINT32 = 0xffffffff;
-  const RANGES = { temp: [25, 32.5], ph: [3, 7], rpm: [500, 1500] };
+  const RANGES = { temp: [25, 35], ph: [3, 7], rpm: [500, 1500] };
   const ROOT = 'group31/bioreactor';
   const TOPICS = Object.fromEntries(['telemetry', 'setpoints/set', 'command', 'ack', 'status', 'alerts'].map(t => [t, ROOT + '/' + t]));
   const round = (v, dp) => Math.round(v * Math.pow(10, dp)) / Math.pow(10, dp);
@@ -38,7 +38,7 @@
   const GROUP = { heat: 'heating', ph: 'ph', stir: 'stirring' };
   const SENSOR = { heat: 'temp', ph: 'ph', stir: 'rpm' };
   const C = {
-    HEAT_CUTOFF: 33.5, HEAT_RESET_BELOW: 32.5, HEAT_KP: 0.22, HEAT_KI: 0.0008, HEAT_UNWIND: 3, HEAT_BAND: 1.2,
+    HEAT_CUTOFF: 36.5, HEAT_RESET_BELOW: 35.5, HEAT_KP: 0.22, HEAT_KI: 0.0008, HEAT_UNWIND: 3, HEAT_BAND: 1.2,
     HEAT_INTEGRAL_MAX: 0.12, HEAT_MAX_DUTY: 0.6, SPIKE_C: 2, PH_START_WAIT_S: 1, PH_PULSE_S: 1, PH_MIX_S: 10, PH_DOSE_LIMIT_MS: 60000,
     STIR_FF_INTERCEPT: 21.5, STIR_FF_SLOPE: 0.1, STIR_KP: 0.035, STIR_KI: 0.12, STIR_MAX_INTEGRAL: 120, STIR_MIN_RUN_PWM: 32,
     STIR_RPM_PER_DUTY: 1600,
@@ -110,7 +110,7 @@
       while (t - this.previous > 1e-8) {
         const dt = Math.min(0.05, t - this.previous);
         this.stirControl(dt);
-        this.values.temp += (this.heater * 0.12 - (this.values.temp - 25) * 0.003) * dt;
+        this.values.temp += (this.heater * 0.12 - (this.values.temp - 25) * 0.002) * dt;
         this.values.rpm += (this.motor * C.STIR_RPM_PER_DUTY - this.values.rpm) * (1 - Math.exp(-dt / 1.5));
         this.values.ph += (this.base - this.acid) * 0.005 * dt;
         this.acidF += this.acid * dt * 1000; this.baseF += this.base * dt * 1000;

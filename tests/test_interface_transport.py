@@ -90,8 +90,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_temperature_targets_stop_below_heater_cutoff(self):
         async with connect(self.url, origin='http://127.0.0.1:8000') as ws:
             settings = await recv_kind(ws, 'settings')
-            self.assertEqual(settings['ranges']['temp'], [25, 32.5])
-            await ws.send(json.dumps({'kind':'command','command':{'action':'setpoints','values':{'temp':33}}}))
+            self.assertEqual(settings['ranges']['temp'], [25, 35])
+            await ws.send(json.dumps({'kind':'command','command':{'action':'setpoints','values':{'temp':35.5}}}))
             self.assertIn('Invalid setpoint', (await recv_kind(ws, 'error'))['message'])
 
     async def test_settings_change_reaches_every_page_and_detector(self):

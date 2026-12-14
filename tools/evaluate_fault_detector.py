@@ -60,7 +60,7 @@ PASS_BAR = {
 MEANINGFUL = {'temp': 0.5, 'ph': 0.2, 'rpm': 50}
 
 # Fault types: (kind, size, duration s). Sizes come from what matters on the rig: the 0.2 pH dosing
-# deadband, the 1 °C margin below the 33.5 °C cutoff, and the stirring tolerance.
+# deadband, a 1 °C error in the temperature (the margin under the cutoff when these were chosen), and the stirring tolerance.
 FAULTS = {
     'temp': [('step', 0.25, 60), ('step', 0.5, 60), ('step', 1.0, 60), ('step', 2.0, 60), ('spike', 2.0, 2),
              ('drift', 1.0, 300), ('drift', 2.0, 300), ('stuck', 0, 180), ('noise', 0.3, 60), ('near_change', 1.0, 60),

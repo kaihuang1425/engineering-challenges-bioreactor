@@ -1032,6 +1032,17 @@ function renderDiagnose(now) {
   $('csv-btn').disabled = S.log.length === 0;
   $('csv-btn').classList.toggle('is-dl-run', S.dl === 'run');
   $('csv-btn').classList.toggle('is-dl-done', S.dl === 'done');
+  const saving = savingText(S.service && S.service.saving);
+  $('save-line').hidden = !saving;
+  $('save-line').classList.toggle('is-bad', !!saving && saving.bad);
+  if (saving) $('save-line').textContent = saving.text;
+}
+// The laptop service writes each reading to a file itself (interface/recorder.py). The online page has no service, so no line.
+function savingText(s) {
+  if (!s || (!s.file && !s.error)) return null;
+  if (s.error) return { bad: true, text: `This laptop can't save the readings: ${s.error}. Press CSV before you close this page.` };
+  const missed = s.missed ? ` ${s.missed.toLocaleString('en-GB')} ${s.missed === 1 ? 'reading was' : 'readings were'} not saved.` : '';
+  return { bad: false, text: `This laptop is saving every reading to ${s.folder}/${s.file}. ${s.rows.toLocaleString('en-GB')} ${s.rows === 1 ? 'row' : 'rows'} so far.${missed}` };
 }
 // One log for everything that happened: alarms and recoveries, commands and what the Nano said, and pH doses.
 const ALERT_KEYS = { temperature: ['temp'], heating: ['temp'], pH: ['ph'], ph: ['ph'], stirring: ['rpm'] };
@@ -1410,7 +1421,8 @@ function renderConnection() {
     b.classList.toggle('is-on', on); b.setAttribute('aria-checked', String(on));
     b.disabled = !sv || mock;
   });
-  const clears = " Switching clears this page's charts, events and CSV log, so download the CSV first if you need it. It switches every open page on this laptop.";
+  const kept = !!(sv && sv.saving && sv.saving.file && !sv.saving.error && !sv.saving.missed);
+  const clears = " Switching clears this page's charts, events and CSV log" + (kept ? '. The readings so far stay saved on this laptop.' : ', so download the CSV first if you need it.') + ' It switches every open page on this laptop.';
   $('src-note').textContent = !sv ? 'Connecting to the dashboard service.'
     : mode === 'replay' ? 'Playing back recorded readings at the speed they happened. Nothing here reaches the rig, and commands are off. Leave the replay below to go back.'
     : hosted && view === 'live' && mode !== 'live' ? "Enter the broker's secure WebSocket address and the topic root, then Connect. This page then reads the rig and sends commands through that broker itself. The broker must accept WebSocket connections, and anyone with this address and topic root can do the same, so keep them to the team."

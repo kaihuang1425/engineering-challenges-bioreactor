@@ -52,7 +52,7 @@ def main():
         with open(Path(temp) / 'service.log', 'w+') as service_log:
             service = subprocess.Popen(
                 [sys.executable, 'main.py', '--demo', '--http-port', str(http_port), '--ws-port', str(ws_port),
-                 '--settings', str(Path(temp) / 'settings.json')],
+                 '--settings', str(Path(temp) / 'settings.json'), '--readings', str(Path(temp) / 'readings')],
                 cwd=args.project, stdout=service_log, stderr=subprocess.STDOUT,
             )
             try:
@@ -106,7 +106,7 @@ def main():
                     page.locator('#in-temp').fill('40')
                     page.locator('#send-temp').click()
                     page.wait_for_function("!document.getElementById('err-temp').hidden")
-                    check('25–32.5' in page.locator('#form-msg').inner_text() and '25–32.5' in page.locator('#err-temp').inner_text(), 'Out-of-range temperature is rejected')
+                    check('25–35' in page.locator('#form-msg').inner_text() and '25–35' in page.locator('#err-temp').inner_text(), 'Out-of-range temperature is rejected')
                     check(page.locator('#sp-temp').inner_text() == '32.0', 'Rejected input preserves the applied target')
                     page.keyboard.press('Escape')
                     page.locator('#edit-rpm').click()
@@ -248,6 +248,10 @@ def main():
                     ph_index, valid_index = rows[0].index('pH'), rows[0].index('ph_valid')
                     check(any(row[valid_index] == 'false' and row[ph_index] == '' for row in rows[1:]), 'CSV preserves invalid pH as empty, not zero')
                     page.wait_for_function("document.getElementById('csv-btn').classList.contains('is-dl-done')")
+                    saved = sorted((Path(temp) / 'readings').glob('*.csv'), key=lambda f: f.stat().st_mtime)
+                    kept = list(csv.reader(io.StringIO(saved[-1].read_text()))) if saved else []
+                    check(len(kept) > 1 and kept[0] == rows[0] and saved[-1].name in page.locator('#save-line').inner_text(),
+                          'The laptop saves each reading itself, with the CSV columns, and Diagnose names the file')
                     check(True, 'The ring ticks once the file is saved')
                     # Operate: run time, the rocker and the pH dose budget.
                     page.locator('.r-tab[data-view="operate"]').click()

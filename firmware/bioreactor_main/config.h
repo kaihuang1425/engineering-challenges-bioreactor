@@ -11,12 +11,13 @@ namespace Config {
 constexpr bool HEAT_COMMISSIONED = false;
 constexpr bool PH_COMMISSIONED = false;
 constexpr bool STIR_COMMISSIONED = false;
-// Heating control and safety, from the heating team's FinalPIControl.txt.
+// Heating control from the heating team's FinalPIControl.txt. Their 33.5 C cutoff was raised to 36.5 C
+// on 14 Dec so targets cover the module's 25..35 C (Eric). Check the thermistor near 35 C before heating to it.
 constexpr float HEAT_DEFAULT_C = 30.0f;        // tuned target
 constexpr float HEAT_TARGET_MIN_C = 25.0f;
-constexpr float HEAT_TARGET_MAX_C = 32.5f;     // keeps every target 1 C under the cutoff
-constexpr float HEAT_CUTOFF_C = 33.5f;         // hard cutoff on the filtered reading; latches
-constexpr float HEAT_RESET_BELOW_C = 32.5f;    // a latched cutoff can be reset once below this
+constexpr float HEAT_TARGET_MAX_C = 35.0f;     // top of the module's range; 1.5 C under the cutoff
+constexpr float HEAT_CUTOFF_C = 36.5f;         // hard cutoff on the filtered reading; latches
+constexpr float HEAT_RESET_BELOW_C = 35.5f;    // a latched cutoff can be reset once below this
 constexpr float HEAT_KP = 22.0f;               // percent per degree C
 constexpr float HEAT_KI = 0.08f;               // percent per (degree C * second)
 constexpr float HEAT_UNWIND_GAIN = 3.0f;       // integral unwinds 3x faster above target

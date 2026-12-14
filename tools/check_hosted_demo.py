@@ -89,7 +89,7 @@ def main():
             page.locator('#in-temp').fill('40')
             page.locator('#send-temp').click()
             page.wait_for_function("!document.getElementById('err-temp').hidden")
-            check('25–32.5' in page.locator('#err-temp').inner_text(), 'An out-of-range target is refused with its range')
+            check('25–35' in page.locator('#err-temp').inner_text(), 'An out-of-range target is refused with its range')
             page.keyboard.press('Escape')
             page.wait_for_timeout(12000)  # detector warm-up after the run change
             page.locator('#status-btn').click()

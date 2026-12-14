@@ -80,7 +80,7 @@ void heatUpdate(uint32_t now) {
     heatRawC = heatC = NAN; heatFilterPrimed = false; heatTrip(HEAT_SENSOR_INVALID); return;
   }
   heatRawC = candidate; heatC = heatMedian(candidate);
-  // Hard cutoff on the filtered reading, as in FinalPIControl.txt. It also applies while idle
+  // Hard cutoff on the filtered reading (HEAT_CUTOFF_C). It also applies while idle
   // and latches until a Reset once the reading is below HEAT_RESET_BELOW_C.
   if (heatC >= Config::HEAT_CUTOFF_C) { heatTrip(HEAT_OVER_TEMP); return; }
   if (!heatRun || heatFaults || !Config::HEAT_COMMISSIONED) { heatWrite(0); return; }

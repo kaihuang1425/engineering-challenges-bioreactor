@@ -8,8 +8,8 @@ import math
 import re
 
 UINT32 = 0xFFFFFFFF
-# Heating stops at 32.5 C: the Nano's hard cutoff is 33.5 C (FinalPIControl.txt).
-RANGES = {'temp': (25, 32.5), 'ph': (3, 7), 'rpm': (500, 1500)}
+# The module asks for 25..35 C; the Nano's hard cutoff is 36.5 C (HEAT_CUTOFF_C in config.h).
+RANGES = {'temp': (25, 35), 'ph': (3, 7), 'rpm': (500, 1500)}
 SENSORS = ('temp', 'ph', 'rpm')
 TARGETS = ('all', 'heat', 'ph', 'stir')
 ACTIONS = ('setpoints', 'start', 'idle', 'reset_faults', 'stir_pwm')

@@ -60,13 +60,15 @@ class LocalHandler(SimpleHTTPRequestHandler):
 
 class DashboardService:
     def __init__(self, demo=False, host='engf0001.cs.ucl.ac.uk', port=1883, topic_root='group31/bioreactor',
-                 settings=None, mode=None, peers=None):
+                 settings=None, mode=None, peers=None, recorder=None):
         self.demo = demo
         self.mode = mode or ('demo' if demo else 'live')
         self.settings = settings if settings is not None else Settings()
         # Every service sharing these settings, so a change reaches all open pages.
         self.peers = peers if peers is not None else []
         self.peers.append(self)
+        # Saves each reading to a CSV on this laptop. main.py passes one; /mock never has one.
+        self.recorder = recorder
         self.host, self.port = host, port
         self.root = topic_root.rstrip('/')
         self.topics = {suffix: self.root + '/' + suffix for suffix in ('telemetry', 'setpoints/set', 'command', 'ack', 'status', 'alerts')}
@@ -99,6 +101,7 @@ class DashboardService:
                 'broker': {'host': self.host, 'port': self.port}, 'topic_root': self.root,
                 'mqtt': {'state': self.mqtt_state, 'detail': self.mqtt_detail},
                 'detector': 'running (advisory)', 'error': self.last_error,
+                'saving': self.recorder.state() if self.recorder else None,
                 'rejected_packets': self.model.rejected_packets, 'topics': self.topics}
 
     async def broadcast(self, event):
@@ -137,6 +140,8 @@ class DashboardService:
                     raise ValueError('Retained telemetry ignored; wait for a fresh packet')
                 if not self.model.append(Packet(data)):
                     return
+                if self.recorder:
+                    self.recorder.save(self.model.latest)
                 self.last_error = None
                 await self.send_mqtt_to_ui(topic, data)
                 await self.alerts(self.detector.consume(data))
@@ -256,6 +261,8 @@ class DashboardService:
         if old:
             # Stopping paho joins its network thread, so do it off the event loop.
             await asyncio.get_running_loop().run_in_executor(None, lambda: (old.disconnect(), old.loop_stop()))
+        if self.recorder:
+            self.recorder.close()  # the new source gets its own file
         self.demo = source == 'demo'
         self.mode = 'demo' if self.demo else 'live'
         self.host, self.port, self.root = host, port, root
@@ -368,5 +375,7 @@ class DashboardService:
             if self.client:
                 self.client.disconnect()
                 self.client.loop_stop()
+            if self.recorder:
+                self.recorder.close()
             httpd.shutdown()
             httpd.server_close()

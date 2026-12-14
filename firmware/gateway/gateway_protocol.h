@@ -119,7 +119,7 @@ inline Result validateCommand(JsonVariantConst packet, bool setpointsTopic) {
       for (JsonPairConst item : values) {
         const char *k = item.key().c_str();
     if (std::strlen(k) != item.key().size()) return failure("unknown_field", "Invalid field name");
-        // Transport sanity range only. The Nano enforces the real limit (25..32.5 C, config.h),
+        // Transport sanity range only. The Nano enforces the real limit (25..35 C, config.h),
         // so this board needn't be reflashed when that limit changes.
         if (std::strcmp(k, "temp") == 0 && numberIn(item.value(), 25, 35)) continue;
         if (std::strcmp(k, "ph") == 0 && numberIn(item.value(), 3, 7)) continue;
