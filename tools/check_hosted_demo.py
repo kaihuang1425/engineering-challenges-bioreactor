@@ -220,9 +220,9 @@ def main():
             check(True, 'Switching back to the simulated rig leaves the broker')
             page.keyboard.press('Escape')
             page.set_viewport_size({'width': 390, 'height': 844})
-            page.locator('.r-tab[data-view="present"]').click()
+            page.locator('.r-tab[data-view="connection"]').click()
             page.wait_for_timeout(300)
-            check(page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Present fits a phone screen')
+            check(page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Connection fits a phone screen')
             check(not errors, 'No browser JavaScript errors ' + '; '.join(errors))
             browser.close()
     finally:

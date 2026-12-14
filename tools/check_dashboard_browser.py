@@ -174,7 +174,7 @@ def main():
                     seen = page.evaluate("(() => { const t0 = Date.now() - CONFIG.WINDOW_MS - 1500; const v = S.samples.filter(s => s.t >= t0 && s.v.temp !== null).map(s => s.v.temp); return [Math.min(...v), Math.max(...v)]; })()")
                     check(zoom[0] >= seen[1] - 0.02 and zoom[1] <= seen[0] + 0.02 and zoom[0] - zoom[1] <= max(0.4, (seen[1] - seen[0]) * 1.3 + 0.04),
                           'The chart zooms to the data in view: its range spans the readings and little more')
-                    page.locator('.r-tab[data-view="present"]').click()
+                    page.evaluate("setView('present')")
                     page.wait_for_function("document.getElementById('bval-rpm').textContent !== '--' && document.getElementById('s-spin').getAttribute('class') === 's-spin'")
                     check(True, 'Present shows live readings and the stirrer turning')
                     page.locator('.r-tab[data-view="operate"]').click()

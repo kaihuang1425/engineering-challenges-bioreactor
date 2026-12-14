@@ -37,7 +37,7 @@ const SUB_KEY = { heat: 'temp', ph: 'ph', stir: 'rpm' };
 const TARGET_NAME = { all: 'all subsystems', heat: 'heating', ph: 'pH', stir: 'stirring' };
 const FAULT_TEXT = { stall: 'Stall', dose_limit: 'Dose limit', sensor_invalid: 'Sensor invalid', over_temperature: 'Over temperature' };
 const GROUP_NAME = { heating: 'Heating', ph: 'pH', stirring: 'Stirring', system: 'System' };
-const VIEWS = ['operate', 'diagnose', 'present', 'settings', 'cal', 'loop'];
+const VIEWS = ['operate', 'diagnose', 'connection', 'present', 'settings', 'cal', 'loop'];
 
 const $ = id => document.getElementById(id);
 const num = x => typeof x === 'number' && Number.isFinite(x) ? x : null;
@@ -55,7 +55,7 @@ const S = {
   latest: null, lastAt: 0, pageStartedAt: Date.now(),
   samples: [], log: [],
   alerts: [], active: {}, alertN: 0, newAlertId: 0, bumpN: 0,
-  cmds: [], pending: {}, sent: {}, msgs: {},
+  cmds: [], pending: {}, sent: {}, msgs: {}, wire: null, beatN: 0,
   service: null, client: null,
   view: 'operate', enterN: 0, layer: null, hover: null, range: 300, logFilter: 'all', loop: 'temp', loopRange: 300,
   edit: null, ask: null, askFrom: null, askValue: null, drafts: {}, errors: {},
@@ -83,7 +83,7 @@ function onMessage(topic, text) {
   if (topic === CONFIG.TOPIC_ALERTS) { addAlert(raw); return; }
   if (topic !== CONFIG.TOPIC_TELEMETRY) return;
   const r = parseTelemetry(raw);
-  if (r) handleTelemetry(r);
+  if (r) { S.wire = { raw, text, at: Date.now() }; beat('tele'); handleTelemetry(r); }
 }
 
 // When each subsystem started running, from the first packet that shows it running. A run already under way in the
@@ -150,6 +150,7 @@ function handleTelemetry(r, snapshotAge = null) {
   const receivedAt = Date.now();
   S.lastAt = receivedAt - (snapshotAge === null ? 0 : snapshotAge * 1000);
   trackRuns(r, S.lastAt, first || rebooted || snapshotAge !== null);
+  trackMove(r, S.lastAt);
   if (snapshotAge === null) {
     const prev = S.samples[S.samples.length - 1];
     const same = prev && prev.boot === r.boot_id;
@@ -161,6 +162,7 @@ function handleTelemetry(r, snapshotAge = null) {
       v: { temp: r.temp, ph: r.ph, rpm: r.rpm }, sp: { temp: r.sp_temp, ph: r.sp_ph, rpm: r.sp_rpm },
       valid: { ...r.valid }, run: { ...r.run }, faults: r.faults, heater: r.heater, motor: r.motor,
       acid: r.acid, base: r.base, acid_ms: r.acid_ms, base_ms: r.base_ms,
+      warn: Object.fromEntries(KEYS.map(k => [k, !!MOVE[k] && MOVE[k].warn])),
       dose: dosed('acid') ? 'acid' : dosed('base') ? 'base' : null, det: null,
       diag: r.diagnostics && typeof r.diagnostics === 'object' ? r.diagnostics : null,
     });
@@ -206,6 +208,17 @@ function alertTitle(a) {
   if (p[0] === 'telemetry_stale') return rec ? 'Data flowing again' : 'No data from the rig';
   if (p[0] === 'hardware') return (GROUP_NAME[p[1]] || p[1]) + ' ' + (FAULT_TEXT[p[2]] || p[2] || 'fault').toLowerCase() + (rec ? ' cleared' : '');
   return rec ? 'Recovered' : 'Alert';
+}
+
+// The detector explains itself in statistics; the strip says the same thing in words, and Alerts keeps its figures.
+function plainAlert(a) {
+  const p = a.code.split(':');
+  if (p[0] === 'anomaly' && SPEC[p[1]]) return 'The reading moved away from its recent pattern. The controller has not reported a fault.';
+  if (p[0] === 'hardware' && p[2] === 'sensor_invalid') {
+    const k = KEYS.find(x => SPEC[x].grp === p[1]), back = k && S.latest && S.latest[k] !== null;
+    return back ? 'The sensor is reading again. Press Reset to clear the fault, then Run.' : 'The controller cannot read this sensor, so this loop stays off. Check its wiring.';
+  }
+  return a.message;
 }
 
 function logRow(r) {
@@ -354,7 +367,7 @@ function handleCommand(event) {
   if (event.state === 'pending') {
     S.pending[event.id] = command;
     if (!S.cmds.some(c => c.id === event.id)) {
-      S.cmds.unshift({ id: event.id, at: Date.now(), what: describeCommand(command), res: 'wait', why: '', keys, target: command.target });
+      S.cmds.unshift({ id: event.id, at: Date.now(), what: describeCommand(command), res: 'wait', why: '', keys, target: command.target, command, ack: null, doneAt: 0 });
       if (S.cmds.length > CONFIG.MAX_COMMANDS) S.cmds.length = CONFIG.MAX_COMMANDS;
     }
     for (const key of keys) S.sent[key] = command.values[key];
@@ -363,13 +376,15 @@ function handleCommand(event) {
         ? 'Sent ' + fmt(command.values[key], SPEC[key].dp) + unitText(key) + ', waiting for the Nano'
         : describeCommand(command) + ': waiting for the Nano');
     }
+    beat('cmd');
     showToast('wait', 'Sent. Waiting for the Nano', describeCommand(command), true);
   } else {
     delete S.pending[event.id];
     const ok = event.state === 'applied';
     const why = event.message || event.code || event.state;
     for (const key of keys) delete S.sent[key];
-    finishCommand(event.id, ok ? 'ok' : 'bad', ok ? '' : why);
+    finishCommand(event.id, ok ? 'ok' : 'bad', ok ? '' : why, event.ack);
+    if (event.ack) beat('ack');
     for (const key of touched) {
       setMsg(key, ok ? 'ok' : 'bad', ok ? 'Confirmed by the Nano' : (event.state === 'rejected' ? 'Rejected by the Nano: ' : 'Not confirmed: ') + why);
       S.flash[key] = ok;
@@ -381,9 +396,9 @@ function handleCommand(event) {
   schedule();
 }
 
-function finishCommand(id, res, why) {
+function finishCommand(id, res, why, ack = null) {
   const row = S.cmds.find(c => c.id === id);
-  if (row) { row.res = res; row.why = why; }
+  if (row) { row.res = res; row.why = why; row.ack = ack; row.doneAt = Date.now(); }
 }
 
 function showToast(kind, msg, sub, pinned = false) {
@@ -397,6 +412,26 @@ function showError(key, message) {
 }
 
 // ---------- readings, states and the gap from target ----------
+// A running loop on its way to a target is working, so it only turns amber once it has stopped getting closer:
+// 150 s for heating (on 9 Dec the reading dropped 0.9 C as the heater came on and took about 75 s to climb back), 60 s
+// for pH and 10 s for the stirrer, or 10 s after leaving a target it had reached. Progress is judged on the middle of
+// the last five readings, so one noisy reading never counts as movement.
+const SETTLE_MS = { temp: 150000, ph: 60000, rpm: 10000 }, LEFT_MS = 10000, MOVE = {};
+function trackMove(r, at) {
+  for (const k of KEYS) {
+    const sp = SPEC[k], v = r[k], tg = r['sp_' + k];
+    if (!r.run[sp.sub] || v === null || tg === null) { MOVE[k] = null; continue; }
+    const key = r.boot_id + '|' + tg, inBand = Math.abs(v - tg) <= sp.tol + 1e-6;
+    let m = MOVE[k];
+    if (!m || m.key !== key) m = MOVE[k] = { key, best: Infinity, until: at + SETTLE_MS[k], reached: false, last: [] };
+    m.last.push(v); if (m.last.length > 5) m.last.shift();
+    const gap = Math.abs([...m.last].sort((a, b) => a - b)[m.last.length >> 1] - tg);
+    if (inBand) { m.reached = true; m.best = gap; m.until = at + LEFT_MS; }
+    else if (m.reached) { m.reached = false; m.best = gap; }
+    else if (gap < m.best - FLOOR[k]) { if (m.best !== Infinity) m.until = at + SETTLE_MS[k]; m.best = gap; }
+    m.inBand = inBand; m.warn = !inBand && at > m.until;
+  }
+}
 const FLOOR = { temp: 0.10, ph: 0.02, rpm: 5 }; // the detector's noise floors double as the "steady" deadband
 function lastSample() { return S.samples[S.samples.length - 1] || null; }
 function currentTarget(k) { return S.latest ? S.latest['sp_' + k] : null; }
@@ -424,13 +459,15 @@ function stateOf(k) {
   if (S.active['no_response:' + k]) return [NO_RESPONSE[k][0], 'bad'];
   if (S.active['anomaly:' + k]) return ['Anomaly', 'bad'];
   const tg = r['sp_' + k];
-  if (tg !== null && r[k] > tg + sp.tol) return ['High', 'warn'];
-  if (tg !== null && r[k] < tg - sp.tol) return ['Low', 'warn'];
-  return ['', 'ok'];
+  const m = MOVE[k];
+  if (tg === null || !m) return ['Running', 'quiet'];
+  if (m.inBand) return ['On target', 'ok'];
+  if (m.warn) return [r[k] > tg ? 'High' : 'Low', 'warn'];
+  return ['Moving to ' + fmt(tg, sp.dp), 'go'];
 }
 function outBand(k) {
   const r = S.latest;
-  return !!r && !isStale() && r[k] !== null && r['sp_' + k] !== null && Math.abs(r[k] - r['sp_' + k]) > SPEC[k].tol;
+  return !!r && !isStale() && !!MOVE[k] && MOVE[k].warn;
 }
 function warnOf(k, st) { return st[1] === 'warn' || (st[0] === 'Anomaly' && outBand(k)); }
 
@@ -454,8 +491,8 @@ function devOf(k) {
   const zero = Math.abs(diff) < 0.5 * Math.pow(10, -sp.dp);
   const mag = Math.abs(diff).toFixed(sp.dp);
   return {
-    text: zero ? 'on target' : (diff > 0 ? '+' : '−') + mag,
-    out,
+    text: zero ? (r.run[sp.sub] ? '' : 'on target') : mag + (diff > 0 ? ' above' : ' below'),
+    out: outBand(k),
     aria: (zero ? 'on target' : mag + unitText(k) + (diff > 0 ? ' above' : ' below') + ' target') + (out ? ', outside the band' : '') + ', ' + word,
   };
 }
@@ -498,7 +535,7 @@ function chartOf(k, span, W, H, now) {
     if (v === null) { pen = false; oOpen = false; continue; }
     const p = x + ' ' + Y(v).toFixed(1);
     pv += (pen ? 'L' : 'M') + p + ' ';
-    if (target !== null && Math.abs(v - target) > sp.tol) { out += (oOpen ? 'L' : 'M' + (pen ? lastPt + ' L' : '')) + p + ' '; oOpen = true; }
+    if (s.warn && s.warn[k]) { out += (oOpen ? 'L' : 'M' + (pen ? lastPt + ' L' : '')) + p + ' '; oOpen = true; }
     else if (oOpen) { out += 'L' + p + ' '; oOpen = false; }
     pen = true; lastPt = p; lastValid = s;
   }
@@ -511,7 +548,7 @@ function chartOf(k, span, W, H, now) {
     by: Math.min(yA, yB), bh: Math.abs(yB - yA),
     yHi: fmt(hi, sp.hdp), yLo: fmt(lo, sp.hdp),
     edge: tg !== null && (tg > hi || tg < lo) ? { top: tg > hi, text: 'Target ' + fmt(tg, sp.dp) + (tg > hi ? ' ↑' : ' ↓') } : null,
-    end: showEnd ? { x: X(lastValid.t) / W, y: Y(lastValid.v[k]) / H, warn: lastValid.sp[k] !== null && Math.abs(lastValid.v[k] - lastValid.sp[k]) > sp.tol } : null,
+    end: showEnd ? { x: X(lastValid.t) / W, y: Y(lastValid.v[k]) / H, warn: !!(lastValid.warn && lastValid.warn[k]) } : null,
   };
 }
 function nearestIn(pts, t) {
@@ -1085,7 +1122,7 @@ function renderPresent() {
 // ---------- one subsystem in depth: Heating, pH or Stirring ----------
 // Each page has its own address (#heating, #ph, #stirring), so a phone's back button returns to where you were.
 const LOOP_HASH = { temp: 'heating', ph: 'ph', rpm: 'stirring' };
-const VIEW_HASH = { operate: 'operate', diagnose: 'diagnose', present: 'present', settings: 'settings', cal: 'calibrate' };
+const VIEW_HASH = { operate: 'operate', diagnose: 'diagnose', connection: 'connection', present: 'present', settings: 'settings', cal: 'calibrate' };
 const hashFor = (view, k) => '#' + (view === 'loop' ? LOOP_HASH[k] : VIEW_HASH[view]);
 function routeOf(hash) {
   const h = hash.replace(/^#/, '');
@@ -1351,11 +1388,12 @@ function onSource(data) {
   S.connPending = false; S.connErr = ''; S.connErrField = null; S.mqDirty = false;
   S.srcView = data.mode === 'live' ? 'live' : data.mode === 'replay' ? 'replay' : 'demo';
   if (data.changed) {
-    Object.assign(S, { latest: null, lastAt: 0, samples: [], log: [], alerts: [], active: {}, cmds: [], pending: {}, sent: {}, msgs: {},
+    Object.assign(S, { latest: null, lastAt: 0, samples: [], log: [], alerts: [], active: {}, cmds: [], pending: {}, sent: {}, msgs: {}, wire: null,
       runs: {}, flash: {}, demo: { spike: false, invalid: false, paused: false }, hover: null, edit: null, ask: null, restore: null, pageStartedAt: Date.now() });
     if (data.mode === 'replay') showToast('ok', 'Replay of recorded data', data.note || 'Readings from the real rig, played at the speed they happened. Commands are off.');
     else showToast('ok', data.mode === 'live' ? 'Showing the real rig' : 'Showing the simulated rig',
       data.mode === 'live' ? 'Waiting for the Nano through the MQTT broker.' : 'Nothing here reaches the real rig.');
+    if (S.view === 'connection') closeLayer(); // so the path can be watched as each part comes up
   }
   if (!data.saved) S.connErr = 'Switched, but the choice could not be saved on this laptop, so the next start may use the old one.';
   schedule();
@@ -1464,6 +1502,110 @@ function renderReplay(sv) {
   if ($('replay-marks').innerHTML !== html) $('replay-marks').innerHTML = html;
 }
 
+// ---------- Connection: the path a message takes, and the messages themselves ----------
+// Four parts in the order a reading passes them. Each part and the link before it take their state from what this page
+// can really see: its own link, the service's broker state, the gateway's status message and the age of the readings.
+const PARTS = [['nano', 'Controller'], ['gw', 'Gateway'], ['broker', 'MQTT broker'], ['dash', 'Dashboard']];
+const LINKS = [['uart', 'Serial wires', '115,200 baud'], ['wifi', 'Wi-Fi', 'MQTT'], ['net', 'Network', 'MQTT']];
+// One dot runs the length of the path for each real message: readings to the right, a command to the left, its reply back.
+function beat(kind) {
+  if (S.view !== 'connection' || S.service?.mode !== 'live' || document.hidden) return;
+  S.beatN += 1;
+  const cls = 'r-dot is-' + kind + (S.beatN % 2 ? ' runA' : ' runB');
+  document.querySelectorAll('#path [data-dot="' + kind + '"]').forEach(el => { el.className = cls; });
+}
+function buildPath() {
+  let html = '';
+  PARTS.forEach(([id, name], i) => {
+    if (i) {
+      const [lid, a, b] = LINKS[i - 1];
+      html += `<li class="r-lk" id="lk-${lid}" aria-hidden="true"><span class="r-lk-l"><span>${a}</span><span class="r-lk-m">${b}</span></span><span class="r-lk-w"><i data-dot="tele" class="r-dot"></i><i data-dot="cmd" class="r-dot"></i><i data-dot="ack" class="r-dot"></i></span></li>`;
+    }
+    html += `<li class="r-pt" id="pt-${id}"><span class="r-pt-d" aria-hidden="true"></span><span class="r-pt-n">${name}</span><span class="r-pt-s" id="pts-${id}"></span><span class="r-pt-w" id="ptw-${id}"></span></li>`;
+  });
+  $('path').innerHTML = html;
+}
+// What each part is doing. States: ok, wait, bad (the first thing to fix), unk (cannot be known past the break), off.
+function pathState() {
+  const sv = S.service, r = S.latest, live = !!sv && sv.mode === 'live', hosted = !!sv && !!sv.hosted;
+  const wsOpen = S.client?.readyState === WebSocket.OPEN, stale = isStale(), age = ageMs(), secs = Math.floor((age === null ? Date.now() - S.pageStartedAt : age) / 1000);
+  const b = sv && sv.broker, where = b ? (b.url || b.host + ':' + b.port) : '';
+  const st = { nano: ['unk', 'Not known'], gw: ['unk', 'Not known'], broker: ['unk', 'Not known'], dash: ['ok', 'Receiving'] }, lk = { uart: 'unk', wifi: 'unk', net: 'unk' };
+  const out = (title, msg, bad) => ({ st, lk, where, title, msg, bad: !!bad });
+  if (!wsOpen || !sv) {
+    st.dash = ['bad', 'No link to the service on this laptop'];
+    return out('This page has lost the dashboard service.', 'Check that py main.py is still running on this laptop.', true);
+  }
+  if (!live) {
+    const sim = sv.mode !== 'replay';
+    st.nano = ['ok', sim ? 'Simulated on this laptop' : 'Recorded readings']; st.gw = ['off', 'Not used']; st.broker = ['off', 'Not used'];
+    lk.uart = lk.wifi = lk.net = 'off';
+    return out(sim ? 'Simulated rig.' : 'Replay.', sim ? 'It runs on this laptop, so nothing passes the gateway or the broker. The messages below have the same form as the real ones.' : 'These readings were recorded, so nothing passes the gateway or the broker.');
+  }
+  const m = sv.mqtt || {}, up = m.state ? m.state === 'connected' : !!sv.broker_connected;
+  if (!up) {
+    const failed = m.state === 'failed';
+    st.dash = ['wait', 'Waiting'];
+    st.broker = [failed ? 'bad' : 'wait', failed ? 'Cannot be reached' : 'Connecting']; lk.net = failed ? 'bad' : 'wait';
+    return out(failed ? 'The laptop cannot reach the MQTT broker.' : 'Connecting to the MQTT broker.', m.detail || (failed ? 'Check the address, the port and that this laptop is on the UCL network.' : ''), failed);
+  }
+  st.broker = ['ok', 'Connected']; lk.net = 'ok';
+  const fresh = !!r && !stale;
+  if (sv.gateway === 'offline') {
+    st.gw = ['bad', 'Offline']; lk.wifi = 'bad'; st.dash = ['wait', 'Waiting'];
+    return out('The gateway has dropped off the broker.', 'Check its power and its Wi-Fi. The controller keeps running its loops by itself.', true);
+  }
+  if (!fresh && sv.gateway !== 'online') {
+    st.gw = ['wait', 'Not heard from yet']; lk.wifi = 'wait'; st.dash = ['wait', 'Waiting'];
+    return out('Waiting for the gateway.', 'The broker is connected. Nothing has arrived on ' + sv.topic_root + ' yet, so check that the gateway is on and uses the same topic root.');
+  }
+  st.gw = sv.gateway === 'online' ? ['ok', 'Online'] : ['wait', 'Status not heard yet']; lk.wifi = 'ok';
+  if (!fresh) {
+    st.nano = ['bad', 'Silent for ' + secs + ' s']; lk.uart = 'bad'; st.dash = ['wait', 'Waiting'];
+    return out('The gateway is online, but no readings are reaching it.', 'Check the power on the controller and the wires between the boards.', true);
+  }
+  st.nano = ['ok', 'Sending readings']; lk.uart = 'ok';
+  if (!sv.commands_available) return out('Readings are arriving.', 'Commands open once the gateway has reported that it is online.');
+  return out('Connected both ways.', 'Readings arrive every second, and commands can go back.');
+}
+const WIRE_FIELDS = ['seq', 'uptime_ms', 'temp', 'sp_temp', 'ph', 'sp_ph', 'rpm', 'sp_rpm', 'heater', 'motor', 'acid_ms', 'base_ms'];
+const wireVal = v => v === null || v === undefined ? 'null' : typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : typeof v === 'object' ? JSON.stringify(v).replace(/"/g, '').replace(/[{}]/g, '').replace(/:/g, ' ').replace(/,/g, ', ') : String(v);
+const wireRow = (f, v, cls = '') => `<div class="r-wr${cls}"><dt>${esc(f)}</dt><dd>${esc(wireVal(v))}</dd></div>`;
+const setHtml = (el, html) => { if (el.innerHTML !== html) el.innerHTML = html; };
+function tookText(ms) { return ms < 1000 ? Math.max(1, Math.round(ms)) + ' ms' : (ms / 1000).toFixed(1) + ' s'; }
+function renderPath() {
+  const p = pathState(), sv = S.service, root = sv ? sv.topic_root : '', topics = (sv && sv.topics) || {};
+  $('path-t').textContent = p.title; $('path-m').textContent = p.msg; $('path-say').className = 'r-path-say' + (p.bad ? ' is-bad' : '');
+  for (const [id] of PARTS) { $('pt-' + id).className = 'r-pt is-' + p.st[id][0]; $('pts-' + id).textContent = p.st[id][1]; }
+  for (const [id] of LINKS) $('lk-' + id).className = 'r-lk is-' + p.lk[id];
+  const live = !!sv && sv.mode === 'live', hosted = !!sv && !!sv.hosted, b = sv && sv.broker;
+  $('ptw-nano').textContent = S.latest ? 'boot ' + S.latest.boot_id : '';
+  $('ptw-broker').textContent = live ? p.where : '';
+  $('ptw-dash').textContent = hosted ? 'this browser' : 'this laptop';
+  $('path-set').hidden = !live || !b;
+  if (live && b) setHtml($('path-set'), (b.url ? [['Broker', b.url]] : [['Broker', b.host], ['Port', b.port]]).concat([['Topic root', root]]).map(([l, v]) => `<span class="r-kvg"><span class="r-kvl">${l}</span><span class="r-kvv">${esc(v)}</span></span>`).join(''));
+  $('path-edit').textContent = live ? 'Change MQTT settings' : 'Connect to the real rig';
+  // the newest reading, exactly as it came
+  const w = S.wire, age = w ? Math.floor((Date.now() - w.at) / 1000) : 0;
+  $('w-tele-t').textContent = topics.telemetry || ''; $('w-tele-a').textContent = !w ? '' : age < 2 ? 'now' : age + ' s ago';
+  setHtml($('w-tele'), w ? WIRE_FIELDS.filter(f => f in w.raw).map(f => wireRow(f, w.raw[f])).join('') : '');
+  $('w-tele-none').hidden = !!w; $('w-tele-all').hidden = !w;
+  if (w && $('w-tele-all').open) { const t = JSON.stringify(w.raw, null, 1); if ($('w-tele-raw').textContent !== t) $('w-tele-raw').textContent = t; }
+  // the last command and the reply that carries the same id
+  const c = S.cmds[0], cmd = c && c.command, ack = c && c.ack;
+  $('w-cmd-none').hidden = !!cmd; $('w-ack-none').hidden = !!ack || !cmd;
+  $('w-cmd-t').textContent = cmd ? topics[cmd.action === 'setpoints' ? 'setpoints/set' : 'command'] || '' : '';
+  $('w-ack-t').textContent = ack ? topics.ack || '' : '';
+  $('w-cmd-a').textContent = cmd ? clockText(c.at) : '';
+  $('w-ack-a').textContent = ack ? 'after ' + tookText(c.doneAt - c.at) : '';
+  $('w-cmd-w').textContent = cmd ? c.what : ''; $('w-cmd-w').hidden = !cmd;
+  $('w-ack-w').textContent = !ack ? '' : c.res === 'ok' ? 'Done' : 'Refused: ' + (c.why || ack.code); $('w-ack-w').hidden = !ack; $('w-ack-w').className = 'r-wv ' + (c && c.res === 'bad' ? 'is-bad' : 'is-ok');
+  setHtml($('w-cmd'), !cmd ? '' : wireRow('id', cmd.id, ' is-id') + ['action', 'target', 'values', 'boot_id', 'expires_uptime_ms'].filter(f => f in cmd).map(f => wireRow(f, cmd[f])).join(''));
+  const changed = !ack || !ack.applied ? null : cmd.action === 'setpoints' ? Object.fromEntries(Object.keys(cmd.values).map(k => ['sp_' + k, ack.applied['sp_' + k]])) : ack.applied.run || null;
+  setHtml($('w-ack'), !ack ? '' : wireRow('id', ack.id, ' is-id') + wireRow('ok', ack.ok) + wireRow('code', ack.code) + (changed ? wireRow('applied', changed) : '') + wireRow('boot_id', ack.boot_id) + wireRow('uptime_ms', ack.uptime_ms));
+  $('w-ack-none').textContent = c && c.res === 'bad' ? 'No reply came: ' + (c.why || 'it was not confirmed') : 'Waiting for the controller to answer.';
+}
+
 // ---------- header, strip, alerts and toast ----------
 function renderHeader() {
   const r = S.latest, stale = isStale(), waiting = isWaiting();
@@ -1501,7 +1643,7 @@ function renderStrip() {
   let cls = '', title = '', msg = '', time = '', go = false, ops = false;
   if (!wsOpen && Date.now() - S.pageStartedAt > 2500) { cls = 'is-stale'; title = 'Not connected'; msg = 'to the local service on this laptop. Retrying every 2 s.'; }
   else if (stale) { cls = 'is-stale'; title = 'No data from the rig'; msg = (S.lastAt ? 'for ' + secs + ' s.' : 'since this page opened.') + ' Readings are blanked and commands are off until it returns.'; }
-  else if (live.length) { cls = 'is-alarm'; title = alertTitle(live[0]); msg = live[0].message; time = clockText(live[0].at); go = S.view !== 'diagnose'; }
+  else if (live.length) { cls = 'is-alarm'; title = alertTitle(live[0]); msg = plainAlert(live[0]); time = clockText(live[0].at); go = S.view !== 'diagnose'; }
   else if (idle.length) {
     const names = idle.map(k => SPEC[k].page);
     title = (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' are' : names[0] + ' is') + ' idle';
@@ -1509,6 +1651,7 @@ function renderStrip() {
     ops = S.view !== 'operate';
   }
   const strip = $('strip');
+  if (S.view === 'connection' && cls !== 'is-alarm') title = ''; // the path on this page says it in place
   strip.hidden = !title;
   if (!title) return;
   strip.className = 'r-strip' + (cls ? ' ' + cls : '');
@@ -1660,6 +1803,7 @@ function render() {
   renderStrip();
   if (S.view === 'operate') { for (const k of KEYS) renderPlate(k, now); renderEditors(); }
   else if (S.view === 'diagnose') renderDiagnose(now);
+  else if (S.view === 'connection') renderPath();
   else if (S.view === 'present') renderPresent();
   else if (S.view === 'settings') renderSettings();
   else if (S.view === 'cal') renderCal();
@@ -1726,6 +1870,7 @@ function start() {
   buildPlates();
   buildLanes();
   buildBigs();
+  buildPath();
   buildLoop();
   buildSettings();
   if (IS_MOCK) document.title = 'Mock data · ' + document.title;
@@ -1815,7 +1960,7 @@ const SETTING_GROUPS = [
   { id: 'charts', title: 'Charts', fields: [
     { key: 'chart_window_s', label: 'Time shown', choices: [30, 60, 120, 300, 600] },
   ] },
-  { id: 'tol', title: 'On target', note: 'A reading outside this band is marked High or Low.', fields: [
+  { id: 'tol', title: 'On target', note: 'A reading that stays outside this band is marked High or Low.', fields: [
     { key: 'tol_temp', label: 'Temperature', unit: '± °C', dp: 1 },
     { key: 'tol_ph', label: 'pH', unit: '± pH', dp: 2 },
     { key: 'tol_rpm', label: 'Stirring', unit: '± rpm', dp: 0 },

@@ -23,7 +23,7 @@
     <nav class="r-nav" aria-label="Pages">
       <button type="button" class="r-tab is-on" data-view="operate" aria-current="page">Operate</button>
       <button type="button" class="r-tab" data-view="diagnose">Diagnose</button>
-      <button type="button" class="r-tab" data-view="present">Present</button>
+      <button type="button" class="r-tab" data-view="connection">Connection</button>
     </nav>
     <div class="r-tools">
       <button type="button" class="r-status is-wait" id="status-btn" aria-expanded="false" aria-controls="conn-panel" aria-haspopup="dialog"><span class="r-status-d" aria-hidden="true"></span><span id="mode">Connecting</span><span class="r-status-a" id="age">to the local service</span><svg class="r-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
@@ -102,6 +102,37 @@
         <div class="r-sig" id="signals"></div>
       </section>
     </div>
+  </div>
+</section>
+
+<section class="r-page" id="view-connection" aria-label="Connection" hidden>
+  <section class="r-panel r-path" aria-label="The path between the rig and this page">
+    <div class="r-path-h"><p class="r-path-say" id="path-say" role="status"><strong id="path-t"></strong> <span id="path-m"></span></p><button type="button" class="r-btn" id="path-edit" data-open-conn>Change MQTT settings</button></div>
+    <ol class="r-path-l" id="path"></ol>
+    <div class="r-kvs r-path-set" id="path-set" hidden></div>
+  </section>
+  <div class="r-wires">
+    <section class="r-panel r-wire" aria-labelledby="w-h1">
+      <div class="r-wh"><h2 class="r-wn" id="w-h1">Newest reading</h2><span class="r-wa" id="w-tele-a"></span></div>
+      <p class="r-wt" id="w-tele-t"></p>
+      <dl class="r-wl is-two" id="w-tele"></dl>
+      <p class="r-none" id="w-tele-none">No reading has arrived yet.</p>
+      <details class="r-det" id="w-tele-all"><summary>Whole message</summary><pre class="r-raw" id="w-tele-raw"></pre></details>
+    </section>
+    <section class="r-panel r-wire" aria-labelledby="w-h2">
+      <div class="r-wh"><h2 class="r-wn" id="w-h2">Last command sent</h2><span class="r-wa" id="w-cmd-a"></span></div>
+      <p class="r-wt" id="w-cmd-t"></p>
+      <p class="r-wv" id="w-cmd-w" hidden></p>
+      <dl class="r-wl" id="w-cmd"></dl>
+      <p class="r-none" id="w-cmd-none">Change a target or press Run on Operate, and the command appears here with its reply.</p>
+    </section>
+    <section class="r-panel r-wire" aria-labelledby="w-h3">
+      <div class="r-wh"><h2 class="r-wn" id="w-h3">Reply from the controller</h2><span class="r-wa" id="w-ack-a"></span></div>
+      <p class="r-wt" id="w-ack-t"></p>
+      <p class="r-wv" id="w-ack-w" hidden></p>
+      <dl class="r-wl" id="w-ack"></dl>
+      <p class="r-none" id="w-ack-none" hidden></p>
+    </section>
   </div>
 </section>
 
@@ -373,11 +404,11 @@
       <p class="r-fine" id="replay-jump" hidden>Jump to a moment. Playing starts 20 s before it, with the charts cleared.</p>
       <div id="replay-marks"></div>
     </section>
-    <section class="r-faults" id="replay-list" aria-labelledby="replay-list-h" hidden>
-      <h3 class="r-h2" id="replay-list-h">Replays to practise with</h3>
+    <section class="r-faults" id="replay-list" aria-labelledby="replay-list-h" hidden><details class="r-det">
+      <summary id="replay-list-h">Replays to practise with</summary>
       <p class="r-note">Plays recorded or scripted data in this page at the speed it happened. Nothing reaches the rig, and commands are off.</p>
       <div id="replay-links"></div>
-    </section>
+    </details></section>
     <p class="r-fine" id="system-status"></p>
     <p class="r-fine">The Nano owns the limits and interlocks, and keeps control if this laptop disconnects. A command counts only once the Nano acknowledges it.</p>
   </div>
