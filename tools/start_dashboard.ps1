@@ -27,8 +27,13 @@ function Open-Page($address) {
     try { Start-Process $address } catch { Say "The browser didn't open. Type this address into it: $address" 'Yellow' }
 }
 
+function Test-PortBusy($port) {
+    @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object { $_.Port -eq $port }).Count -gt 0
+}
+
 # The ids of the programs listening on a port. Empty when the port is free.
 function Get-PortOwner($port) {
+    if (-not (Test-PortBusy $port)) { return }   # quick; asking Windows who owns it takes about a second
     @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue |
         Select-Object -ExpandProperty OwningProcess -Unique)
 }
@@ -96,10 +101,18 @@ except ImportError: sys.exit(3)
         if ($LASTEXITCODE -eq 3 -and $found -and -not $noPackages) { $noPackages = $found }
     }
     if ($noPackages) {
-        Say 'Python is here, but the two packages the dashboard needs are missing.' 'Yellow'
-        Say 'Open PowerShell, paste this line and press Enter. Then double-click Start dashboard again.'
+        $list = Join-Path $root 'requirements.txt'
+        Say 'Python is here, but two packages the dashboard needs are missing: paho-mqtt and websockets.' 'Yellow'
+        $null = Read-Host '  Press Enter to install them now (this needs the internet), or close this window'
+        & $noPackages -m pip install --disable-pip-version-check -r $list | Out-Host
         Write-Host ''
-        Write-Host "& `"$noPackages`" -m pip install -r `"$(Join-Path $root 'requirements.txt')`""
+        $null = & $noPackages -c $probe 2>$null
+        if ($LASTEXITCODE -eq 0) { Say 'The packages are installed.' 'Green'; return $noPackages }
+        Say "The packages didn't install. The lines above say why." 'Red'
+        Say 'Check that this laptop is online, then double-click Start dashboard again.'
+        Say 'If it keeps failing, open PowerShell, paste this line and press Enter:'
+        Write-Host ''
+        Write-Host "& `"$noPackages`" -m pip install -r `"$list`""
     } else {
         Say "This laptop doesn't have Python 3.10 or newer." 'Yellow'
         Say 'Install it from https://www.python.org/downloads/ and tick "Add python.exe to PATH".'
@@ -107,12 +120,23 @@ except ImportError: sys.exit(3)
     }
 }
 
-function Test-Broker {
+# Starts asking UCL's server to answer, without waiting. Show-BrokerCheck reads the result later.
+function Start-BrokerCheck {
     $client = New-Object Net.Sockets.TcpClient
-    try {
-        $attempt = $client.BeginConnect($Broker, $BrokerPort, $null, $null)
-        return ($attempt.AsyncWaitHandle.WaitOne(4000) -and $client.Connected)
-    } catch { return $false } finally { $client.Close() }
+    try { $attempt = $client.BeginConnect($Broker, $BrokerPort, $null, $null) } catch { $attempt = $null }
+    [pscustomobject]@{ Client = $client; Attempt = $attempt; Asked = [Diagnostics.Stopwatch]::StartNew() }
+}
+
+function Show-BrokerCheck($check) {
+    $left = [Math]::Max(0, 4000 - $check.Asked.ElapsedMilliseconds)
+    $answered = $check.Attempt -and $check.Attempt.AsyncWaitHandle.WaitOne([int]$left) -and $check.Client.Connected
+    $check.Client.Close()
+    if ($answered) {
+        Say "UCL's server answers." 'Green'
+    } else {
+        Say "This laptop isn't on UCL's network yet. Join eduroam." 'Yellow'
+        Say "The dashboard connects by itself once you're on eduroam."
+    }
 }
 
 # Starts main.py in this window and waits for the page. Returns the process, or nothing if it didn't start.
@@ -126,8 +150,8 @@ function Start-Dashboard($python) {
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
         # The page answers slightly before the link it gets its readings from, so wait for both.
-        if ((Get-PortOwner $WsPort) -contains $process.Id -and (Get-PageBytes $HttpPort)) { return $process }
-        Start-Sleep -Milliseconds 300
+        if ((Test-PortBusy $WsPort) -and (Get-PageBytes $HttpPort) -and -not $process.HasExited) { return $process }
+        Start-Sleep -Milliseconds 100
     }
     if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
 }
@@ -211,14 +235,7 @@ try {
         }
     }
 
-    Say "Checking that this laptop can reach UCL's server..."
-    if (Test-Broker) {
-        Say "UCL's server answers." 'Green'
-    } else {
-        Say "This laptop isn't on UCL's network yet. Join eduroam." 'Yellow'
-        Say "I'll start the dashboard anyway. It connects by itself once you're on eduroam."
-    }
-    Write-Host ''
+    $check = Start-BrokerCheck
     Say 'Starting the dashboard...'
     Write-Host ''
     $process = Start-Dashboard $python
@@ -235,6 +252,7 @@ try {
     Say 'Keep this window open. To stop the dashboard, close this window.'
     Say 'Stopping it does not switch the rig off. Press "Idle all" on the page first.' 'Yellow'
     Write-Host ''
+    Show-BrokerCheck $check
     $process.WaitForExit()
     Write-Host ''
     Say 'The dashboard in this window has stopped.' 'Yellow'
