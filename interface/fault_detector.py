@@ -9,8 +9,9 @@ Added on 10 Dec 2026 after scoring the detector (tools/evaluate_fault_detector.p
 - An alarm whose reading has held steady at a new level for ACCEPT_S takes that level
   as the new normal, so a harmless step no longer keeps an alarm on until the next
   target change. A reading that later returns to the earlier level is normal again.
-  A ramp is not steady, so this shortens a false alarm on a heating start but does not
-  prevent it.
+- A temperature rise while the heater works, up to just past the target, is the loop
+  working and is learned, not alarmed (14 Dec, from the first heating start of the demo).
+  A jump, a fall, a rise with the heater off and a rise well past the target still alarm.
 - A pH move the way the latest dose pushes, soon after it and no larger than
   DOSE_EXPECT_MAX, is the loop working and is learned, not alarmed.
 - A reading that has not changed at all for FLAT_S is reported as stuck.
@@ -49,6 +50,9 @@ DOSE_EXPECT_MAX = 0.2  # mixing) and no larger than this, is the loop working: l
                        # lagged behind; this removed all 28 with no loss of recall (a 0.3 cap missed 1-3 faults that
                        # began just after a dose), and left none on simulated rigs that mix a dose in over 8 or 20 s.
                        # The real dose response isn't measured: if each dose moves pH more than about 0.1, raise the cap.
+HEAT_EXPECT_S = 30     # a rise with the heater on in the last 30 s is expected (heat keeps arriving after it switches off)
+HEAT_EXPECT_STEP = 0.5 # ...unless one reading jumps this far (14 Dec: heating moved it at most about 0.1 C a second)
+HEAT_EXPECT_OVER = 1.0 # ...or it is already this far over the target
 DOSE_GAP_S = 2        # a 0.5 s dose can span two packets; increases this close together are one dose
 PH_MEDIAN_N = 5       # pH before a dose: median of this many readings
 
@@ -73,6 +77,7 @@ class FaultDetector:
         self.doses = []                                       # (pump, pH before, time) of one pump's doses
         self.dose_counters = None
         self.dose_at = {}
+        self.heater_at = None                                 # when the heater was last on
         # Per-channel result of the latest consume(): state learning|ok|suspect|alarm|invalid,
         # with the robust score once the baseline exists. The dashboard draws it; it never acts on it.
         self.assessment = {}
@@ -139,6 +144,8 @@ class FaultDetector:
             if code.startswith('hardware:') and code not in current_hardware:
                 alerts += self.transition(code, False, subsystem, 'Nano fault cleared')
         simulated = bool(data.get('simulation'))
+        if data['run']['heat'] and data['heater'] > 0:
+            self.heater_at = now
         alerts += self._heating(data, now)
         alerts += self._dosing(data, now, simulated)
         for key in KEYS:
@@ -180,6 +187,8 @@ class FaultDetector:
                 # Back at the level from before an accepted shift: that level is normal again.
                 baseline = self.baselines[key] = deque(self.previous.pop(key), maxlen=self.window)
                 anomaly = False
+            if anomaly and key == 'temp' and self._heated_toward(value, centre, baseline[-1], now):
+                anomaly = False
             if anomaly and key == 'ph' and self._dosed_toward(value - centre, now):
                 anomaly = False
             if anomaly:
@@ -207,6 +216,13 @@ class FaultDetector:
                 state = 'ok'
             self.assessment[key] = {'state': state, 'score': round(score, 2)}
         return alerts
+
+    def _heated_toward(self, value, centre, last, now):
+        """A rise while the heater works, without a jump and no more than HEAT_EXPECT_OVER past the target.
+        Values are relative to the target. A rise during an alarm is still judged."""
+        if 'anomaly:temp' in self.active or self.heater_at is None or now - self.heater_at > HEAT_EXPECT_S:
+            return False
+        return value > centre and value <= HEAT_EXPECT_OVER and value - last <= HEAT_EXPECT_STEP
 
     def _dosed_toward(self, shift, now):
         """A pH shift from the baseline the way the latest dose pushes, within DOSE_EXPECT_S of that dose and no larger
@@ -241,6 +257,7 @@ class FaultDetector:
         self.doses.clear()
         self.dose_counters = None
         self.dose_at.clear()
+        self.heater_at = None
 
     def _stuck(self, key, data, now, simulated):
         """A working sensor always varies a little; an identical reading for FLAT_S is stuck.
