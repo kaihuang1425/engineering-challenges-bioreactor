@@ -207,6 +207,9 @@
   // A pH move the way the latest dose pushes, within DOSE_EXPECT_S of it and no larger than DOSE_EXPECT_MAX, is the
   // loop working: learned, not alarmed (the 30 s baseline otherwise lags a dose or two behind).
   const DOSE_EXPECT_S = 30, DOSE_EXPECT_MAX = 0.2;
+  // A temperature rise while the heater is on, or was on in the last HEAT_EXPECT_S, is the loop working: learned, not
+  // alarmed, unless one reading jumps HEAT_EXPECT_STEP or it is already HEAT_EXPECT_OVER past the target (14 Dec).
+  const HEAT_EXPECT_S = 30, HEAT_EXPECT_STEP = 0.5, HEAT_EXPECT_OVER = 1.0;
   const median = xs => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const pyNum = v => Number.isInteger(v) ? v.toFixed(1) : String(v); // how Python prints a float such as 3.5 or 4.0
   class Detector {
@@ -257,6 +260,7 @@
       }
       for (const [code, sub] of [...this.active]) if (code.startsWith('hardware:') && !hardware.has(code)) alerts = alerts.concat(this.transition(code, false, sub, 'Nano fault cleared'));
       const simulated = !!data.simulation;
+      if (data.run.heat && data.heater > 0) this.heaterAt = t;
       alerts = alerts.concat(this.heating(data, t), this.dosing(data, t, simulated));
       for (const k of KEYS) {
         const sub = NAMES[k], runKey = RUN_KEY[k];
@@ -283,6 +287,7 @@
           // Back at the level from before an accepted shift: that level is normal again.
           base = this.baselines[k] = this.previous[k]; delete this.previous[k]; anomaly = false;
         }
+        if (anomaly && k === 'temp' && this.heatedToward(value, centre, base[base.length - 1], t)) anomaly = false;
         if (anomaly && k === 'ph' && this.dosedToward(value - centre, t)) anomaly = false;
         if (anomaly) {
           if (!(k in this.since)) this.since[k] = t;
@@ -306,6 +311,10 @@
       }
       return alerts;
     }
+    heatedToward(value, centre, last, t) { // a rise while the heater works, with no jump and not far past the target; never during an alarm
+      if (this.active.has('anomaly:temp') || this.heaterAt === null || t - this.heaterAt > HEAT_EXPECT_S) return false;
+      return value > centre && value <= HEAT_EXPECT_OVER && value - last <= HEAT_EXPECT_STEP;
+    }
     dosedToward(shift, t) { // a shift the latest dose's way, soon after it and small enough; never during an alarm
       if (this.active.has('anomaly:ph')) return false;
       let last = null;
@@ -326,6 +335,7 @@
     }
     resetChecks() {
       this.flat = {}; this.heat = []; this.heatSig = null; this.phRecent = []; this.doses = []; this.doseCounters = null; this.doseAt = {};
+      this.heaterAt = null;
     }
     stuck(k, data, t, simulated) { // a working sensor always varies a little; stirring is judged only while it runs
       const v = data[k];
